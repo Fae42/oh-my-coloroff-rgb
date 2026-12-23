@@ -19,23 +19,13 @@ Leaving the PC running overnight for downloads is fine; the RGB fans lighting up
 
 Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https://www.colorful.cn) installed**.
 
-### Installer (recommended)
-
-1. Download the [installer ZIP](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) and extract it to a folder you plan to keep.
-2. Double-click `install.cmd`. The app starts immediately and at boot; a yellow dot in the tray means it is running.
+1. Download [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe), place it in a folder you plan to keep, and double-click it; a yellow dot in the tray means it is running.
+2. To start at logon and relaunch after an unexpected exit, right-click the tray icon and check **开机自启 (Autostart)** (or run `RgbAuto.exe --install`).
 
 > [!TIP]
-> The scheduled tasks reference the extracted folder, so keep it where it is after installing. Because the binary is not commercially code-signed, if Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
+> Once **Autostart** is enabled, the scheduled tasks reference the path to `RgbAuto.exe`, so keep it where it is. Because the binary is not commercially code-signed, if Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
 
-### Installer vs. portable
-
-| Item | Installer (ZIP) | Portable (`RgbAuto.exe`) |
-| :--- | :--- | :--- |
-| Download | [`oh-my-coloroff-rgb-win-x64.zip`](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) | [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) |
-| Setup | Extract and double-click `install.cmd` | Double-click to run |
-| Start at logon | ✅ Logon task registered | ✅ Toggle from tray menu |
-| Crash relaunch | ✅ 5-min native windowless watchdog | ✅ Included when autostart is enabled |
-| Uninstall | Run `uninstall.cmd`, then delete folder | Disable autostart, exit, delete file |
+**Uninstall**: uncheck **开机自启 (Autostart)** in the tray → choose **退出 (Exit)** → delete `RgbAuto.exe` (or run `RgbAuto.exe --uninstall`).
 
 ## Features
 
@@ -53,13 +43,13 @@ Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https
 | 恢复灯效 (Restore) | Immediately restore the saved iGC.Lite effect until the next state change |
 | 立即关灯 (Lights off) | Immediately turn lights off until the next state change |
 | 开机自启 (Autostart) | Toggle logon autostart and the 5-min native windowless watchdog |
-| 退出 (Exit) | Stop this run and disable the watchdog (boot task remains); run `install.cmd` again to re-enable |
+| 退出 (Exit) | Stop this run and disable the watchdog (boot task remains); re-enable **Autostart** (or run `RgbAuto.exe --install`) to restore |
 
 ## Everyday use
 
 - **Change effects**: open iGC.Lite, make your changes, then close it so this app can take over again.
 - **Turn lights on or off manually**: use the tray menu; your choice stays until the next display state change.
-- **Stop for now**: choose **Exit** in the tray. The app will not relaunch, but the boot task remains. Run `install.cmd` again to restore full functionality.
+- **Stop for now**: choose **Exit** in the tray. The app will not relaunch, but the boot task remains. Launch it again and re-toggle **Autostart** (or run `RgbAuto.exe --install`) to restore full functionality.
 
 ## Supported systems & compatibility
 
@@ -85,7 +75,7 @@ The app automatically probes `C:\Program Files\iGC.Lite` and Windows uninstall r
 
 ### What is the difference between Exit and Uninstall?
 
-**Exit** in the tray only stops the current run and disables the watchdog; the boot task remains. `uninstall.cmd` stops the app and removes both the boot and auto-relaunch tasks, after which you can delete the folder.
+**Exit** in the tray only stops the current run and disables the watchdog; the boot task remains. To uninstall completely, uncheck **Autostart** in the tray and exit (or run `RgbAuto.exe --uninstall`), then delete `RgbAuto.exe`.
 
 ### How do I troubleshoot an issue?
 
@@ -107,18 +97,14 @@ flowchart LR
     E["iGC.Lite launch detected"] --> F["Spawn --deferred<br/>wait & resume"]
 ```
 
-The app listens for `GUID_CONSOLE_DISPLAY_STATE`, session lock notifications (`WTSRegisterSessionNotification`), and suspend/resume broadcasts (`PBT_APMSUSPEND` / `PBT_APMRESUME*`), driving a debounce state machine from a monotonic clock: once display-off or lock holds for 1.5 s, it sends the sleep effect to every lighting device found; before suspend it writes `Sleep` immediately and keeps lights off on automatic maintenance wakes; once display-on, unlock, or interactive wake holds for 1.0 s, it restores the saved iGC.Lite configuration. A 3 s refractory window and one-way echo guard prevent feedback loops caused by fake power events emitted after LED writes. The installer ZIP contains only `install.cmd`, `uninstall.cmd`, and `bin/RgbAuto.exe`; task management and the watchdog are built directly into `RgbAuto.exe` (`--install` / `--uninstall` / `--watchdog`).
+The app listens for `GUID_CONSOLE_DISPLAY_STATE`, session lock notifications (`WTSRegisterSessionNotification`), and suspend/resume broadcasts (`PBT_APMSUSPEND` / `PBT_APMRESUME*`), driving a debounce state machine from a monotonic clock: once display-off or lock holds for 1.5 s, it sends the sleep effect to every lighting device found; before suspend it writes `Sleep` immediately and keeps lights off on automatic maintenance wakes; once display-on, unlock, or interactive wake holds for 1.0 s, it restores the saved iGC.Lite configuration. A 3 s refractory window and one-way echo guard prevent feedback loops caused by fake power events emitted after LED writes. The release ships as a single `RgbAuto.exe`; task management and the watchdog are built directly into it (`--install` / `--uninstall` / `--watchdog`).
 
 ### Build from source
 
 No IDE is needed; use `csc` from .NET Framework 4.x. The helper script automatically locates `csc.exe` and `iGC.Lite`, compiles both assemblies, and runs `selftest`:
 
 ```powershell
-# Build and run pure-logic self tests
 .\tools\build.ps1
-
-# Build, test, and package + verify the installer ZIP
-.\tools\build.ps1 -Package
 ```
 
 Or invoke `csc` directly:
@@ -131,7 +117,7 @@ csc -nologo -platform:x64 -target:winexe -win32icon:assets\app.ico -out:bin\RgbA
   -r:System.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll src\RgbAuto.cs
 ```
 
-Read [AGENTS.md](AGENTS.md) for hardware findings and compatibility caveats before modifying the code. Manual display-off helpers are in the source repository's [`tools`](tools/) directory and are not included in the installer ZIP.
+Read [AGENTS.md](AGENTS.md) for hardware findings and compatibility caveats before modifying the code. Manual display-off helpers are in the source repository's [`tools`](tools/) directory.
 
 </details>
 

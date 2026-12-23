@@ -14,8 +14,7 @@ iGC.Lite (read-only) because OpenRGB does not support Colorful boards.
 ## Build & test
 
 Compile commands are in the header comment of `src\RgbAuto.cs`, or run
-`.\tools\build.ps1` (add `-Package` to build and SHA256-verify the installer ZIP in `bin\`;
-accepts `-SkipTests`, `-OutDir`, `-LiteDir`). The tests scaffolding is a
+`.\tools\build.ps1` (accepts `-SkipTests`, `-OutDir`, `-LiteDir`). The tests scaffolding is a
 separate assembly (`src\RgbAuto.Tests.cs` → `bin\RgbAuto.Tests.exe`) and must stay out of the
 shipped daemon. `csc.exe` on this machine targets **C# 5** only.
 
@@ -43,17 +42,11 @@ Releases are created via the GitHub REST API (no `gh` CLI on this machine; token
 what changed for the user, upgrade notes, SHA256. Internal details (class names,
 refactors, test scaffolding) belong in commit messages, not in the notes.
 
-Publish two assets built from the SAME `bin\RgbAuto.exe`: the portable `RgbAuto.exe`
-and the installer `oh-my-coloroff-rgb-win-x64.zip`. The ZIP layout is
-`oh-my-coloroff-rgb/{install.cmd, uninstall.cmd, bin/RgbAuto.exe}`. Users only double-click
-the root `.cmd` files; `install.cmd` delegates to `bin\RgbAuto.exe --install` and then
-starts the daemon after successful setup. The tasks reference the extracted folder,
-so the README tells users to keep it. Verify from a path containing spaces, verify
-that missing `bin\RgbAuto.exe` produces a non-zero exit without starting the daemon,
-and check that the ZIP exe and portable exe have identical SHA256 hashes.
-
-In the `.cmd` wrappers, compare `%ERRORLEVEL%` explicitly with 0. Do NOT simplify to
-`if errorlevel 1`: negative exit codes would bypass a positive-only check.
+Publish a single asset: `bin\RgbAuto.exe`, and include its SHA256 in the notes.
+Autostart and the watchdog are built directly into the executable (`--install`,
+`--uninstall`, `--watchdog`, plus the tray menu toggle), so no installer ZIP or `.cmd`
+wrappers are needed. The scheduled tasks reference the executable's location, so the
+README tells users to keep it in a fixed folder after enabling autostart.
 
 ## Architecture invariants (do not break)
 
@@ -71,7 +64,8 @@ In the `.cmd` wrappers, compare `%ERRORLEVEL%` explicitly with 0. Do NOT simplif
   and omits `<RestartOnFailure>`.
 - **The watchdog must only cover unexpected death**: tray Exit disables the
   `RGB Auto Off Watchdog` task (via `schtasks /Disable`, no elevation needed for own
-  tasks); `install.cmd` (or toggling autostart in the tray menu) re-enables it.
+  tasks); toggling autostart in the tray menu (or running `RgbAuto.exe --install`)
+  re-enables it.
 - **The watchdog task action must stay windowless and dependency-free**: it invokes
   `bin\RgbAuto.exe --watchdog` directly (GUI-subsystem `winexe`, zero console flash,
   no VBScript / `wscript.exe` / `powershell.exe` — Windows 11 is deprecating VBScript).

@@ -1,6 +1,5 @@
 param(
     [switch]$SkipTests,
-    [switch]$Package,
     [string]$OutDir,
     [string]$LiteDir
 )
@@ -133,44 +132,4 @@ if (-not $SkipTests) {
 
 $daemonHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $daemonExe).Hash
 Write-Host "`nRgbAuto.exe SHA256: $daemonHash"
-
-if ($Package) {
-    $zipPath = Join-Path $OutDir 'oh-my-coloroff-rgb-win-x64.zip'
-    $stageParent = Join-Path ([System.IO.Path]::GetTempPath()) ("oh-my-coloroff-rgb-stage-" + [Guid]::NewGuid().ToString('N'))
-    $stageRoot = Join-Path $stageParent 'oh-my-coloroff-rgb'
-    $stageBin = Join-Path $stageRoot 'bin'
-    $verifyDir = Join-Path ([System.IO.Path]::GetTempPath()) ("oh-my-coloroff-rgb-verify-" + [Guid]::NewGuid().ToString('N'))
-
-    try {
-        New-Item -ItemType Directory -Path $stageBin -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $root 'install.cmd') -Destination $stageRoot
-        Copy-Item -LiteralPath (Join-Path $root 'uninstall.cmd') -Destination $stageRoot
-        Copy-Item -LiteralPath $daemonExe -Destination $stageBin
-
-        if (Test-Path -LiteralPath $zipPath) {
-            Remove-Item -LiteralPath $zipPath -Force
-        }
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [System.IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
-
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $verifyDir)
-        $zipExe = Join-Path $verifyDir 'oh-my-coloroff-rgb\bin\RgbAuto.exe'
-        if (-not (Test-Path -LiteralPath $zipExe)) {
-            throw "ZIP layout error: missing oh-my-coloroff-rgb/bin/RgbAuto.exe"
-        }
-        $zipExeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipExe).Hash
-        if ($zipExeHash -ne $daemonHash) {
-            throw "SHA256 mismatch between portable exe ($daemonHash) and ZIP exe ($zipExeHash)"
-        }
-        $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash
-        Write-Host "ZIP verified: $zipPath"
-        Write-Host "ZIP SHA256:   $zipHash"
-        Write-Host "ZIP exe hash matches portable exe."
-    }
-    finally {
-        if (Test-Path -LiteralPath $stageParent) { Remove-Item -LiteralPath $stageParent -Recurse -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $verifyDir) { Remove-Item -LiteralPath $verifyDir -Recurse -Force -ErrorAction SilentlyContinue }
-    }
-}
-
 Write-Host "`nBuild succeeded."

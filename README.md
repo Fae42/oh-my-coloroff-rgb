@@ -19,23 +19,13 @@
 
 需要 Windows 10/11（x64）、**七彩虹主板**和**已安装 [iGC.Lite](https://www.colorful.cn)**。
 
-### 安装版（推荐）
-
-1. 下载[安装版 ZIP](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip)，解压到一个准备长期保留的文件夹。
-2. 双击 `install.cmd`。程序会立即启动并设置开机自启，托盘出现黄点就可以了。
+1. 下载 [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe)，放到一个准备长期保留的文件夹，双击运行；托盘出现黄点就可以了。
+2. 需要开机自启与异常自动拉起时，右键托盘勾选 **「开机自启」**（也可命令行运行 `RgbAuto.exe --install`）。
 
 > [!TIP]
-> 计划任务会引用解压目录，安装后请勿移动或删除该文件夹。由于程序未购买商业代码签名证书，若首次运行遇到 Windows SmartScreen 拦截，点击 **更多信息 → 仍要运行** 即可。
+> 开启「开机自启」后，计划任务会引用 `RgbAuto.exe` 所在路径，请勿移动或删除该文件。由于程序未购买商业代码签名证书，若首次运行遇到 Windows SmartScreen 拦截，点击 **更多信息 → 仍要运行** 即可。
 
-### 版本对比
-
-| 项目 | 安装版（ZIP） | 绿色版（`RgbAuto.exe`） |
-| :--- | :--- | :--- |
-| 下载地址 | [`oh-my-coloroff-rgb-win-x64.zip`](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) | [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) |
-| 运行方式 | 解压后双击 `install.cmd` | 双击直接运行 |
-| 开机自启 | ✅ 自动注册登录任务 | ✅ 可在托盘右键勾选「开机自启」 |
-| 意外退出拉起 | ✅ 5 分钟原生无窗看门狗 | ✅ 开启「开机自启」后一并启用 |
-| 卸载方式 | 双击 `uninstall.cmd` 后删除文件夹 | 取消「开机自启」并退出后删除文件 |
+**卸载**：右键托盘取消 **「开机自启」** → 点击 **「退出」** → 删除 `RgbAuto.exe`（也可命令行运行 `RgbAuto.exe --uninstall`）。
 
 ## 特性
 
@@ -53,13 +43,13 @@
 | 恢复灯效 | 立即恢复 iGC.Lite 保存的灯效，并保持到下次状态变化 |
 | 立即关灯 | 立即关闭灯光，并保持到下次状态变化 |
 | 开机自启 | 一键开启/关闭开机自启与 5 分钟原生无窗看门狗 |
-| 退出 | 停止本次运行并停用看门狗（保留开机任务）；重新运行 `install.cmd` 可恢复 |
+| 退出 | 停止本次运行并停用看门狗（保留开机任务）；重新运行或重新勾选「开机自启」可恢复 |
 
 ## 日常使用
 
 - **调灯效**：打开 iGC.Lite，调好后关闭，本程序会自动重新接管。
 - **临时开灯或关灯**：使用托盘右键菜单，效果会保持到下一次屏幕状态变化。
-- **暂时停用**：选择托盘“退出”。程序不会被自动拉起，但开机任务仍在；重新运行 `install.cmd` 可恢复全部功能。
+- **暂时停用**：选择托盘“退出”。程序不会被自动拉起，但开机任务仍在；下次启动后重新勾选「开机自启」（或运行 `RgbAuto.exe --install`）可恢复全部功能。
 
 ## 支持范围与兼容性
 
@@ -85,7 +75,7 @@
 
 ### 退出和卸载有什么区别？
 
-托盘“退出”只是停止本次运行并停用看门狗，开机任务仍在。`uninstall.cmd` 会停止程序并删除开机任务和自动拉起任务，之后删除文件夹即可。
+托盘“退出”只是停止本次运行并停用看门狗，开机任务仍在。想彻底卸载时，在托盘右键取消「开机自启」并退出（或运行 `RgbAuto.exe --uninstall`），之后直接删除 `RgbAuto.exe` 即可。
 
 ### 遇到问题怎么排查？
 
@@ -107,18 +97,14 @@ flowchart LR
     E["检测到 iGC.Lite 启动"] --> F["拉起 --deferred<br/>让位等待后重新接管"]
 ```
 
-程序监听 Windows `GUID_CONSOLE_DISPLAY_STATE`、会话锁屏（`WTSRegisterSessionNotification`）和系统睡眠/唤醒广播（`PBT_APMSUSPEND` / `PBT_APMRESUME*`），使用单调时钟驱动防抖状态机：熄屏或锁屏稳定 1.5s 后向所有识别到的设备发送睡眠灯效；睡眠前抢写一次关灯并在后台自动维护唤醒时保持熄灯；亮屏、解锁或交互唤醒稳定 1.0s 后恢复 iGC.Lite 保存的配置。写灯后的 3s 不应期与单向回声过滤用于避免驱动回传伪事件导致的闪烁循环。安装包仅包含 `install.cmd`、`uninstall.cmd` 和 `bin/RgbAuto.exe`，计划任务管理与看门狗均已内置在 `RgbAuto.exe` 中（`--install` / `--uninstall` / `--watchdog`）。
+程序监听 Windows `GUID_CONSOLE_DISPLAY_STATE`、会话锁屏（`WTSRegisterSessionNotification`）和系统睡眠/唤醒广播（`PBT_APMSUSPEND` / `PBT_APMRESUME*`），使用单调时钟驱动防抖状态机：熄屏或锁屏稳定 1.5s 后向所有识别到的设备发送睡眠灯效；睡眠前抢写一次关灯并在后台自动维护唤醒时保持熄灯；亮屏、解锁或交互唤醒稳定 1.0s 后恢复 iGC.Lite 保存的配置。写灯后的 3s 不应期与单向回声过滤用于避免驱动回传伪事件导致的闪烁循环。整个发行版仅包含单个 `RgbAuto.exe`，计划任务管理与看门狗均已内置其中（`--install` / `--uninstall` / `--watchdog`）。
 
 ### 从源码构建
 
 无需 IDE，使用 .NET Framework 4.x 自带的 `csc`。推荐直接运行一键构建脚本（自动定位 `csc.exe` 和 `iGC.Lite`、编译并运行 `selftest`）：
 
 ```powershell
-# 编译并运行纯逻辑自测
 .\tools\build.ps1
-
-# 编译、自测并打包验证安装包 ZIP
-.\tools\build.ps1 -Package
 ```
 
 也可直接调用 `csc` 手动构建：
@@ -131,7 +117,7 @@ csc -nologo -platform:x64 -target:winexe -win32icon:assets\app.ico -out:bin\RgbA
   -r:System.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll src\RgbAuto.cs
 ```
 
-修改代码前请先阅读 [AGENTS.md](AGENTS.md) 中的硬件实测和兼容性注意事项。手动熄屏工具位于源码仓库的 [`tools`](tools/) 目录，不包含在安装版 ZIP 中。
+修改代码前请先阅读 [AGENTS.md](AGENTS.md) 中的硬件实测和兼容性注意事项。手动熄屏工具位于源码仓库的 [`tools`](tools/) 目录。
 
 </details>
 

@@ -442,6 +442,37 @@ namespace RgbAuto
             // --- same-state event is a no-op ---
             Check(new Debounce(t0).OnEvent(DisplayState.On, t0.AddHours(1)) == EventResult.NoChange, "same-state event is no-change");
 
+            // --- transient off flicker resets stability timer ---
+            d = new Debounce(t0);
+            d.OnEvent(DisplayState.Off, t0.AddHours(1));
+            d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(0.8));
+            Check(d.Tick(t0.AddHours(1).AddSeconds(2.5)) == LedAction.None, "off flicker cancelled by on before 1.5s");
+
+            // --- transient on flicker resets restore timer ---
+            d = new Debounce(t0);
+            d.OnEvent(DisplayState.Off, t0.AddHours(1));
+            d.Commit(LedAction.Sleep, t0.AddHours(1).AddSeconds(2));
+            d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(6));
+            d.OnEvent(DisplayState.Off, t0.AddHours(1).AddSeconds(6.5));
+            Check(d.Tick(t0.AddHours(1).AddSeconds(8)) == LedAction.None, "on flicker cancelled by off before 1.0s");
+
+            // --- manual lights-off starts refractory and swallows on echo ---
+            d = new Debounce(t0);
+            d.Manual(DisplayState.Off, t0.AddHours(1));
+            Check(d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(1.0)) == EventResult.Swallowed, "manual off swallows on echo during refractory");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(5.0)) == LedAction.None, "no restore after manual off swallowed echo");
+
+            // --- manual restore starts refractory even if off arrives immediately ---
+            d = new Debounce(t0);
+            d.Manual(DisplayState.Off, t0.AddHours(1));
+            d.Manual(DisplayState.On, t0.AddHours(1).AddSeconds(10));
+            Check(d.OnEvent(DisplayState.Off, t0.AddHours(1).AddSeconds(10.5)) == EventResult.Accepted, "off after manual restore still accepted");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(12.5)) == LedAction.None, "sleep waits for manual restore refractory");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(13.1)) == LedAction.Sleep, "sleep fires once manual restore refractory ends");
+
+            // --- LiteDir resolver sanity ---
+            Check(!string.IsNullOrEmpty(Program.ResolveLiteDir()), "ResolveLiteDir returns non-empty path");
+
             Console.WriteLine(failures == 0 ? "\r\nALL PASS" : "\r\n" + failures + " FAILURES");
             Console.Out.Flush();
             return failures == 0 ? 0 : 1;
@@ -494,8 +525,6 @@ namespace RgbAuto
         [STAThread]
         static int Main(string[] args)
         {
-            Program.Bootstrap();
-
             if (args.Length > 0 && args[0] == "listen")
             {
                 Log.W("=== listen mode (no LED access) ===");
@@ -511,6 +540,8 @@ namespace RgbAuto
                 Console.WriteLine("usage: RgbAuto.Tests.exe selftest | wincheck | listen | test svc sleep 45 | test svc rainbow 30 | test probe | test nprobe 20 | test sleep 30 | test rainbow 30");
                 return 2;
             }
+            if (!Program.Bootstrap())
+                return Program.ExitLiteNotFound;
             return TestMode.Run(args);
         }
     }

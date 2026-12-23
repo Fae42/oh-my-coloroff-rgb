@@ -13,9 +13,11 @@ iGC.Lite (read-only) because OpenRGB does not support Colorful boards.
 
 ## Build & test
 
-Compile commands are in the header comment of `src\RgbAuto.cs`. The tests scaffolding is a
+Compile commands are in the header comment of `src\RgbAuto.cs`, or run
+`.\tools\build.ps1` (add `-Package` to build and SHA256-verify the installer ZIP in `bin\`;
+accepts `-SkipTests`, `-OutDir`, `-LiteDir`). The tests scaffolding is a
 separate assembly (`src\RgbAuto.Tests.cs` → `bin\RgbAuto.Tests.exe`) and must stay out of the
-shipped daemon.
+shipped daemon. `csc.exe` on this machine targets **C# 5** only.
 
 ```powershell
 # diagnostics (bin\RgbAuto.Tests.exe):
@@ -81,12 +83,16 @@ and a positive-only check lets the installer continue after a failure.
   `Application.Exit` would skip `OnFormClosing` and leak the tray icon). Verify with
   `bin\RgbAuto.Tests.exe wincheck` against a running daemon.
 - **Debounce + one-way echo guard** are load-bearing. The decision logic lives in the
-  pure `Debounce` class (unit-tested by `selftest`; `MainForm` only adapts it to WinForms
-  events and the LED driver). LED writes produce fake `GUID_CONSOLE_DISPLAY_STATE`
+  pure `Debounce` class (unit-tested by `selftest`; `MainForm` adapts it to WinForms
+  events and the LED driver using a monotonic `Stopwatch` clock so wall-clock jumps
+  cannot stall the timers). LED writes produce fake `GUID_CONSOLE_DISPLAY_STATE`
   events; the guard swallows On-direction events for 3 s after a lights-off write and
   NEVER ignores Off-direction ones. Manual tray actions (restore / lights off) go through
   `Debounce.Manual`, so a manual choice becomes the believed display state instead of
   being reverted by the timer.
+- **`LiteDir` auto-detection** checks `RGB_AUTO_LITE_DIR`, then `C:\Program Files\iGC.Lite`,
+  then HKLM Uninstall registry keys (64/32-bit views). `Program.Bootstrap()` returns `false`
+  if `iGameAPI.Contracts.dll` is missing (daemon exits with `ExitLiteNotFound = 2`).
 - Scripts derive the install dir from `$MyInvocation.MyCommand.Path` — keep them
   location-independent; no machine-specific paths in the repo.
 

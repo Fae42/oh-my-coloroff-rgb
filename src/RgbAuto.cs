@@ -6,12 +6,15 @@
 //       "-r:C:\Program Files\iGC.Lite\iGameCenter.Hardware.dll" "-r:C:\Program Files\iGC.Lite\iGameCenter.Contracts.dll"
 //       -r:System.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using System.Drawing;
+using Microsoft.Win32;
 using iGameAPI.Contracts.LED;
 using iGameAPI.Contracts.LED.iGameLEDDevices;
 
@@ -44,15 +47,20 @@ namespace RgbAuto
             public byte Data;
         }
 
+        static readonly int PowerSettingDataOffset = Marshal.OffsetOf(typeof(POWERBROADCAST_SETTING), "Data").ToInt32();
+
         // Decode a GUID_CONSOLE_DISPLAY_STATE broadcast; shared by MainForm and the tests' ListenerForm.
         public static bool TryDecodeDisplayState(ref Message m, out DisplayState state)
         {
             state = DisplayState.Off;
-            if (m.Msg != WM_POWERBROADCAST || m.WParam.ToInt32() != PBT_POWERSETTINGCHANGE) return false;
+            if (m.Msg != WM_POWERBROADCAST || m.WParam.ToInt32() != PBT_POWERSETTINGCHANGE || m.LParam == IntPtr.Zero)
+                return false;
             var st = (POWERBROADCAST_SETTING)Marshal.PtrToStructure(m.LParam, typeof(POWERBROADCAST_SETTING));
             if (st.PowerSetting != GUID_CONSOLE_DISPLAY_STATE) return false;
             if (st.DataLength < 4) return false; // console display state payload is a DWORD
-            state = (DisplayState)BitConverter.ToInt32(new byte[] { st.Data, 0, 0, 0 }, 0);
+            int raw = Marshal.ReadInt32(m.LParam, PowerSettingDataOffset);
+            if (raw < 0 || raw > 2) return false;
+            state = (DisplayState)raw;
             return true;
         }
     }
@@ -132,21 +140,25 @@ namespace RgbAuto
     public static class Log
     {
         const long MaxBytes = 1 * 1024 * 1024; // rotate to .1 when the log exceeds 1 MB
+        static readonly object sync = new object();
         static string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rgbrun.log");
         public static void W(string msg)
         {
-            try
+            lock (sync)
             {
-                var fi = new FileInfo(file);
-                if (fi.Exists && fi.Length > MaxBytes)
+                try
                 {
-                    string bak = file + ".1";
-                    File.Delete(bak);
-                    File.Move(file, bak);
+                    var fi = new FileInfo(file);
+                    if (fi.Exists && fi.Length > MaxBytes)
+                    {
+                        string bak = file + ".1";
+                        File.Delete(bak);
+                        File.Move(file, bak);
+                    }
+                    File.AppendAllText(file, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + msg + "\r\n");
                 }
-                File.AppendAllText(file, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + "\r\n");
+                catch { }
             }
-            catch { }
         }
     }
 
@@ -156,12 +168,17 @@ namespace RgbAuto
     {
         public static object Make(Type cfgType, Castle.Core.Logging.ILoggerFactory f, string path)
         {
-            var gm = cfgType.Assembly.GetType("iGameCenter.ConfigManager.ConfigManager`1").MakeGenericType(cfgType);
+            Type openType = cfgType.Assembly.GetType("iGameCenter.ConfigManager.ConfigManager`1");
+            if (openType == null)
+                throw new InvalidOperationException("Type not found: iGameCenter.ConfigManager.ConfigManager`1 in " + cfgType.Assembly.GetName().Name);
+            var gm = openType.MakeGenericType(cfgType);
             var ctor = gm.GetConstructor(
                 BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance,
                 null,
                 new Type[] { typeof(Castle.Core.Logging.ILoggerFactory), typeof(string) },
                 null);
+            if (ctor == null)
+                throw new InvalidOperationException("Constructor not found: " + gm.FullName + "(ILoggerFactory, string)");
             try
             {
                 return ctor.Invoke(new object[] { f, path });
@@ -178,7 +195,7 @@ namespace RgbAuto
     // and RgbAuto.Tests (SvcMode). Hardware requires a resident pumper.
     public static class LedStack
     {
-        public static iGC.Lite.Service.LED.LEDAPIService Create(out int deviceCount, System.Collections.Generic.List<string> idsOut)
+        public static iGC.Lite.Service.LED.LEDAPIService Create(out int deviceCount, List<string> idsOut)
         {
             string cfgDir = Path.Combine(Program.LiteDir, "CCData", "Configs");
             var loggerFactory = new Castle.Core.Logging.TraceLoggerFactory(Castle.Core.Logging.LoggerLevel.Error);
@@ -242,13 +259,16 @@ namespace RgbAuto
     internal class ServiceLed
     {
         iGC.Lite.Service.LED.LEDAPIService svc;
-        readonly System.Collections.Generic.List<string> ids = new System.Collections.Generic.List<string>();
+        readonly List<string> ids = new List<string>();
 
         public bool Init()
         {
+            ids.Clear();
             int deviceCount;
             svc = LedStack.Create(out deviceCount, ids);
-            return deviceCount > 0;
+            if (deviceCount > 0 && ids.Count == 0)
+                Log.W("warning: reported " + deviceCount + " device(s) but none had a non-empty ID");
+            return ids.Count > 0;
         }
 
         public void Restore()
@@ -272,13 +292,19 @@ namespace RgbAuto
 
     internal class MainForm : Form
     {
+        static readonly DateTime MonoOrigin = DateTime.UtcNow;
+        static readonly Stopwatch MonoClock = Stopwatch.StartNew();
+        static DateTime MonotonicNow() { return MonoOrigin + MonoClock.Elapsed; }
+
         IntPtr regHandle;
         ServiceLed drv;
         bool ledInitialized; // true once the LED stack is live (drives the spawn-failure fallback)
         NotifyIcon trayIcon;
+        ContextMenuStrip trayMenu;
         Icon iconOn, iconOff; // cached; created once, destroyed on close
         Debounce deb; // debounce/echo-guard decisions; created in OnLoad, unit-tested via selftest
         System.Windows.Forms.Timer tmr;
+        int cleanedUp;
 
         public MainForm()
         {
@@ -308,8 +334,23 @@ namespace RgbAuto
 
         public static bool LiteRunning()
         {
-            try { return System.Diagnostics.Process.GetProcessesByName("iGC.Lite").Length > 0; }
+            Process[] procs = null;
+            try
+            {
+                procs = Process.GetProcessesByName("iGC.Lite");
+                return procs.Length > 0;
+            }
             catch { return false; }
+            finally
+            {
+                if (procs != null)
+                {
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        try { procs[i].Dispose(); } catch { }
+                    }
+                }
+            }
         }
 
         // shared poll: used by a deferred instance (Main) and by the in-process handoff fallback
@@ -329,14 +370,16 @@ namespace RgbAuto
             {
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    using (var p = Process.Start(new ProcessStartInfo
                     {
                         FileName = Application.ExecutablePath,
                         Arguments = "--deferred",
                         WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
-                        WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
-                    });
-                    spawned = true;
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    }))
+                    {
+                        spawned = true;
+                    }
                     Log.W("spawned deferred instance; exiting (" + code + ")");
                 }
                 catch (Exception ex)
@@ -354,8 +397,7 @@ namespace RgbAuto
             }
             if (!spawned) Log.W("spawn failed with LED stack live; exiting anyway (" + code + "). Relaunch RgbAuto.exe after closing iGC.Lite.");
             // best-effort cleanup; Environment.Exit skips OnFormClosing
-            if (trayIcon != null) { try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { } }
-            DisposeIcons();
+            CleanupOnExit();
             Environment.Exit(code);
         }
 
@@ -364,7 +406,13 @@ namespace RgbAuto
         {
             foreach (var ic in new Icon[] { iconOn, iconOff })
             {
-                if (ic != null) { try { Native.DestroyIcon(ic.Handle); } catch { } }
+                if (ic != null)
+                {
+                    IntPtr h = IntPtr.Zero;
+                    try { h = ic.Handle; } catch { }
+                    try { ic.Dispose(); } catch { }
+                    if (h != IntPtr.Zero) { try { Native.DestroyIcon(h); } catch { } }
+                }
             }
             iconOn = iconOff = null;
         }
@@ -376,8 +424,8 @@ namespace RgbAuto
             trayIcon = new NotifyIcon();
             trayIcon.Icon = iconOn;
             trayIcon.Visible = true;
-            trayIcon.Text = "RGB \u606f\u5c4f\u5173\u706f\u5b88\u62a4"; // 息屏关灯守护
-            var menu = new ContextMenuStrip();
+            trayIcon.Text = "RGB \u606f\u5c4f\u5173\u706f\u5b88\u62a4\uff08\u706f\u4eae\uff09"; // 息屏关灯守护（灯亮）
+            trayMenu = new ContextMenuStrip();
             // 恢复灯效
             var miRestore = new ToolStripMenuItem("\u6062\u590d\u706f\u6548");
             miRestore.Click += delegate { ManualSet(DisplayState.On); };
@@ -395,11 +443,11 @@ namespace RgbAuto
                 CleanupOnExit();
                 Application.Exit();
             };
-            menu.Items.Add(miRestore);
-            menu.Items.Add(miOff);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(miExit);
-            trayIcon.ContextMenuStrip = menu;
+            trayMenu.Items.Add(miRestore);
+            trayMenu.Items.Add(miOff);
+            trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(miExit);
+            trayIcon.ContextMenuStrip = trayMenu;
             trayIcon.BalloonTipTitle = "RGB Auto";
             trayIcon.BalloonTipText = "\u5b88\u62a4\u5df2\u542f\u52a8\uff0c\u53f3\u952e\u6258\u76d8\u56fe\u6807\u53ef\u64cd\u4f5c"; // 守护已启动，右键托盘图标可操作
             trayIcon.ShowBalloonTip(3000);
@@ -412,16 +460,19 @@ namespace RgbAuto
             const string task = "RGB Auto Off Watchdog";
             try
             {
-                var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                using (var p = Process.Start(new ProcessStartInfo
                 {
                     FileName = "schtasks.exe",
                     Arguments = "/Change /TN \"" + task + "\" /Disable",
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
-                });
-                if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } Log.W("disable watchdog: schtasks timed out"); return; }
-                Log.W("disable watchdog: schtasks exit " + p.ExitCode + (p.ExitCode == 0 ? "" : " (watchdog will still relaunch the daemon)"));
+                    WindowStyle = ProcessWindowStyle.Hidden
+                }))
+                {
+                    if (p == null) { Log.W("disable watchdog: schtasks did not start"); return; }
+                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } Log.W("disable watchdog: schtasks timed out"); return; }
+                    Log.W("disable watchdog: schtasks exit " + p.ExitCode + (p.ExitCode == 0 ? "" : " (watchdog will still relaunch the daemon)"));
+                }
             }
             catch (Exception ex) { Log.W("disable watchdog failed: " + ex.Message); }
         }
@@ -433,7 +484,7 @@ namespace RgbAuto
             {
                 if (target == DisplayState.On) { drv.Restore(); Log.W("manual restore"); }
                 else { drv.Sleep(); Log.W("manual lights off"); }
-                deb.Manual(target, DateTime.Now);
+                deb.Manual(target, MonotonicNow());
                 SetTrayIcon();
             }
             catch (Exception ex) { Log.W("manual: " + ex.Message); }
@@ -442,10 +493,18 @@ namespace RgbAuto
         void SetTrayIcon()
         {
             if (trayIcon == null || iconOn == null || iconOff == null) return;
-            try { trayIcon.Icon = (deb.AppliedState == DisplayState.On) ? iconOn : iconOff; } catch { }
+            try
+            {
+                bool isOn = deb.AppliedState == DisplayState.On;
+                trayIcon.Icon = isOn ? iconOn : iconOff;
+                trayIcon.Text = isOn
+                    ? "RGB \u606f\u5c4f\u5173\u706f\u5b88\u62a4\uff08\u706f\u4eae\uff09"  // 息屏关灯守护（灯亮）
+                    : "RGB \u606f\u5c4f\u5173\u706f\u5b88\u62a4\uff08\u706f\u706d\uff09"; // 息屏关灯守护（灯灭）
+            }
+            catch { }
         }
 
-        static System.Drawing.Icon MakeIcon(bool on)
+        static Icon MakeIcon(bool on)
         {
             using (var bmp = new Bitmap(16, 16))
             using (var g = Graphics.FromImage(bmp))
@@ -487,12 +546,13 @@ namespace RgbAuto
                 Environment.Exit(Program.ExitNoDevice);
             }
             ledInitialized = true;
-            deb = new Debounce(DateTime.Now);
+            deb = new Debounce(MonotonicNow());
             Guid g = Native.GUID_CONSOLE_DISPLAY_STATE;
             regHandle = Native.RegisterPowerSettingNotification(Handle, ref g, Native.DEVICE_NOTIFY_WINDOW_HANDLE);
             Log.W("registered display-state notify, handle=" + regHandle);
             // initial state: display is on -> apply configured effect
-            drv.Restore();
+            try { drv.Restore(); }
+            catch (Exception ex) { Log.W("initial restore failed: " + ex.Message); }
 
             // debounce timer: apply LED state only when display state is stable
             tmr = new System.Windows.Forms.Timer();
@@ -501,7 +561,7 @@ namespace RgbAuto
             {
                 try
                 {
-                    var now = DateTime.Now;
+                    var now = MonotonicNow();
                     var action = deb.Tick(now);
                     if (action == LedAction.None) return;
                     try
@@ -543,7 +603,7 @@ namespace RgbAuto
             if (Native.TryDecodeDisplayState(ref m, out state))
             {
                 Log.W("display state -> " + state);
-                if (deb.OnEvent(state, DateTime.Now) == EventResult.Swallowed)
+                if (deb.OnEvent(state, MonotonicNow()) == EventResult.Swallowed)
                     Log.W("ignored (probable echo of Sleep write)");
             }
             base.WndProc(ref m);
@@ -551,8 +611,11 @@ namespace RgbAuto
 
         void CleanupOnExit()
         {
-            if (regHandle != IntPtr.Zero) { Native.UnregisterPowerSettingNotification(regHandle); regHandle = IntPtr.Zero; }
-            if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
+            if (Interlocked.Exchange(ref cleanedUp, 1) != 0) return;
+            if (tmr != null) { try { tmr.Stop(); tmr.Dispose(); } catch { } tmr = null; }
+            if (regHandle != IntPtr.Zero) { try { Native.UnregisterPowerSettingNotification(regHandle); } catch { } regHandle = IntPtr.Zero; }
+            if (trayIcon != null) { try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { } trayIcon = null; }
+            if (trayMenu != null) { try { trayMenu.Dispose(); } catch { } trayMenu = null; }
             DisposeIcons();
         }
 
@@ -565,65 +628,153 @@ namespace RgbAuto
 
     public class Program
     {
-        public const string LiteDir = @"C:\Program Files\iGC.Lite";
+        const string DefaultLiteDir = @"C:\Program Files\iGC.Lite";
+        public static readonly string LiteDir = ResolveLiteDir();
         const string MutexName = @"Local\RgbAutoDaemon.SingleInstance";
 
         // process exit codes (visible to Task Scheduler and in logs)
         public const int ExitOk = 0;
-        public const int ExitInitBlocked = 3;    // native Init blocked >40s, another app holds the hardware
-        public const int ExitNoDevice = 4;       // no LED device enumerated
-        public const int ExitYieldAtStart = 5;   // iGC.Lite running when the daemon started
+        public const int ExitLiteNotFound = 2;     // iGC.Lite install directory / contracts DLL not found
+        public const int ExitInitBlocked = 3;      // native Init blocked >40s, another app holds the hardware
+        public const int ExitNoDevice = 4;         // no LED device enumerated
+        public const int ExitYieldAtStart = 5;     // iGC.Lite running when the daemon started
         public const int ExitYieldWhileRunning = 6; // iGC.Lite started while the daemon was running
+
+        static bool IsValidLiteDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            try { return File.Exists(Path.Combine(dir, "iGameAPI.Contracts.dll")); }
+            catch { return false; }
+        }
+
+        static string ProbeUninstallRegistry(RegistryView view)
+        {
+            const string uninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+            try
+            {
+                using (var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                using (var uninstall = baseKey.OpenSubKey(uninstallPath))
+                {
+                    if (uninstall == null) return null;
+                    foreach (var name in uninstall.GetSubKeyNames())
+                    {
+                        using (var sub = uninstall.OpenSubKey(name))
+                        {
+                            if (sub == null) continue;
+                            var display = sub.GetValue("DisplayName") as string;
+                            if (display == null || display.IndexOf("iGC.Lite", StringComparison.OrdinalIgnoreCase) < 0)
+                                continue;
+                            var loc = sub.GetValue("InstallLocation") as string;
+                            if (loc == null) continue;
+                            loc = loc.Trim().Trim('"');
+                            if (IsValidLiteDir(loc)) return loc;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Locate iGC.Lite: RGB_AUTO_LITE_DIR -> default path -> HKLM Uninstall (64/32-bit) -> default path.
+        public static string ResolveLiteDir()
+        {
+            string envDir = Environment.GetEnvironmentVariable("RGB_AUTO_LITE_DIR");
+            if (envDir != null)
+            {
+                envDir = envDir.Trim().Trim('"');
+                if (IsValidLiteDir(envDir)) return envDir;
+            }
+            if (IsValidLiteDir(DefaultLiteDir)) return DefaultLiteDir;
+
+            string fromReg = ProbeUninstallRegistry(RegistryView.Registry64);
+            if (fromReg != null) return fromReg;
+            fromReg = ProbeUninstallRegistry(RegistryView.Registry32);
+            if (fromReg != null) return fromReg;
+
+            return DefaultLiteDir;
+        }
 
         // Resolve and load the vendor assemblies under LiteDir and make its native iGameAPI
         // folder reachable. Shared by the daemon and RgbAuto.Tests.
-        public static void Bootstrap()
+        public static bool Bootstrap()
         {
+            string contracts = Path.Combine(LiteDir, "iGameAPI.Contracts.dll");
+            if (!File.Exists(contracts))
+            {
+                Log.W("iGC.Lite not found at " + LiteDir + " (missing iGameAPI.Contracts.dll)");
+                return false;
+            }
             AppDomain.CurrentDomain.AssemblyResolve += (sender, a) =>
             {
                 string p = Path.Combine(LiteDir, new AssemblyName(a.Name).Name + ".dll");
                 return File.Exists(p) ? Assembly.LoadFrom(p) : null;
             };
-            Assembly.LoadFrom(Path.Combine(LiteDir, "iGameAPI.Contracts.dll"));
+            Assembly.LoadFrom(contracts);
 
             Directory.SetCurrentDirectory(LiteDir);
             string pathEnv = Environment.GetEnvironmentVariable("PATH");
             Environment.SetEnvironmentVariable("PATH", Path.Combine(LiteDir, "iGameAPI") + ";" + pathEnv);
+            return true;
+        }
+
+        static void LogException(string source, Exception ex)
+        {
+            if (ex == null) { Log.W(source + ": (null exception)"); return; }
+            Log.W(source + ": " + ex.GetType().Name + ": " + ex.Message + "\r\n" + ex.StackTrace);
         }
 
         [STAThread]
         static int Main(string[] args)
         {
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+            {
+                LogException("unhandled exception", e.ExceptionObject as Exception);
+            };
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            {
+                LogException("ui thread exception", e.Exception);
+            };
+
             bool deferred = args.Length > 0 && args[0] == "--deferred";
             // Single instance (daemon or deferred) per session; exit 0 on duplicates so
             // Task Scheduler never treats it as failure. A deferred instance is spawned just
             // before the old daemon exits, so it retries briefly to cover that handoff race.
-            Mutex single = new Mutex(true, MutexName);
-            bool owns = false;
-            int attempts = deferred ? 30 : 1;
-            for (int i = 0; i < attempts && !owns; i++)
+            using (var single = new Mutex(false, MutexName))
             {
-                try { owns = single.WaitOne(0); }
-                catch (AbandonedMutexException) { owns = true; } // previous holder died; we now own it
-                if (!owns && i + 1 < attempts) Thread.Sleep(500);
-            }
-            if (!owns)
-            {
-                Log.W("another instance is already active; exiting.");
-                return ExitOk;
-            }
-            if (deferred)
-            {
-                Log.W("=== deferred start: waiting for iGC.Lite to exit ===");
-                MainForm.WaitForLiteExit();
-                Log.W("=== iGC.Lite closed; daemon resuming ===");
-            }
-            Bootstrap();
+                bool owns = false;
+                try
+                {
+                    int attempts = deferred ? 30 : 1;
+                    for (int i = 0; i < attempts && !owns; i++)
+                    {
+                        try { owns = single.WaitOne(0); }
+                        catch (AbandonedMutexException) { owns = true; } // previous holder died; we now own it
+                        if (!owns && i + 1 < attempts) Thread.Sleep(500);
+                    }
+                    if (!owns)
+                    {
+                        Log.W("another instance is already active; exiting.");
+                        return ExitOk;
+                    }
+                    if (deferred)
+                    {
+                        Log.W("=== deferred start: waiting for iGC.Lite to exit ===");
+                        MainForm.WaitForLiteExit();
+                        Log.W("=== iGC.Lite closed; daemon resuming ===");
+                    }
+                    if (!Bootstrap())
+                        return ExitLiteNotFound;
 
-            Log.W("=== daemon start ===");
-            Application.Run(new MainForm());
-            GC.KeepAlive(single); // hold the instance mutex for the whole process lifetime
-            return ExitOk;
+                    Log.W("=== daemon start (lite=" + LiteDir + ") ===");
+                    Application.Run(new MainForm());
+                    return ExitOk;
+                }
+                finally
+                {
+                    if (owns) { try { single.ReleaseMutex(); } catch { } }
+                }
+            }
         }
     }
 }

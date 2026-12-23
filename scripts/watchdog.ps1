@@ -5,6 +5,8 @@ $root = Split-Path -Parent $scriptDir
 $bin  = Join-Path $root 'bin'
 $exe  = Join-Path $bin 'RgbAuto.exe'
 if (-not (Get-Process RgbAuto -ErrorAction SilentlyContinue)) {
-    Start-Process -FilePath $exe -WorkingDirectory $bin
-    Add-Content -Path (Join-Path $bin 'rgbrun.log') -Value ("{0:HH:mm:ss.fff} watchdog: no RgbAuto instance, relaunched" -f (Get-Date))
+    if (Test-Path -LiteralPath $exe) {
+        Start-Process -FilePath $exe -WorkingDirectory $bin
+        Add-Content -Path (Join-Path $bin 'rgbrun.log') -Value ("{0:yyyy-MM-dd HH:mm:ss.fff} watchdog: no RgbAuto instance, relaunched" -f (Get-Date))
+    }
 }

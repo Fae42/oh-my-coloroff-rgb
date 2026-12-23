@@ -18,4 +18,4 @@ try {
 catch {
     if ($_.FullyQualifiedErrorId -ne 'NoProcessFoundForGivenName,Microsoft.PowerShell.Commands.StopProcessCommand') { throw }
 }
-Write-Host "RGB Auto Off stopped and removed (daemon, watchdog, autostart). Re-enable with scripts\setup_autostart.ps1"
+Write-Host "RGB Auto Off stopped and removed (daemon, watchdog, autostart). Re-enable with install.cmd or scripts\setup_autostart.ps1"

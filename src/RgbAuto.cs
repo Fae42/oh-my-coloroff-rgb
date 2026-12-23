@@ -11,6 +11,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using System.Drawing;
@@ -26,7 +29,14 @@ namespace RgbAuto
     public static class Native
     {
         public const int WM_POWERBROADCAST = 0x0218;
+        public const int PBT_APMSUSPEND = 0x0004;
+        public const int PBT_APMRESUMESUSPEND = 0x0007;
+        public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
         public const int PBT_POWERSETTINGCHANGE = 0x8013;
+        public const int WM_WTSSESSION_CHANGE = 0x02B1;
+        public const int WTS_SESSION_LOCK = 0x7;
+        public const int WTS_SESSION_UNLOCK = 0x8;
+        public const int NOTIFY_FOR_THIS_SESSION = 0;
         public const int DEVICE_NOTIFY_WINDOW_HANDLE = 0;
         public static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47");
 
@@ -35,6 +45,15 @@ namespace RgbAuto
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool UnregisterPowerSettingNotification(IntPtr handle);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        public static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int dwFlags);
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        public static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool AttachConsole(int dwProcessId);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr handle);
@@ -88,9 +107,15 @@ namespace RgbAuto
         const double OffStableSeconds = 1.5;
         const double OnStableSeconds = 1.0;
 
-        public DisplayState RawState { get; private set; }      // last accepted display state
+        DisplayState displayState = DisplayState.On;
+        bool locked;
+        bool suspended;
+
+        public DisplayState RawState { get; private set; }      // last accepted effective target state
         public DisplayState AppliedState { get; private set; }  // state last pushed to the LEDs
         public DateTime RawSince { get; private set; }          // since when RawState has held
+        public bool IsLocked { get { return locked; } }
+        public bool IsSuspended { get { return suspended; } }
         DateTime lastAction;                                    // last committed LED write
 
         public Debounce(DateTime now)
@@ -99,15 +124,58 @@ namespace RgbAuto
             RawSince = lastAction = now;
         }
 
-        public EventResult OnEvent(DisplayState state, DateTime now)
+        DisplayState EffectiveState()
         {
-            if (state == RawState) return EventResult.NoChange;
-            double sinceAction = (now - lastAction).TotalSeconds;
-            if (sinceAction < RefractorySeconds && state != DisplayState.Off && AppliedState == DisplayState.Off)
-                return EventResult.Swallowed; // probable echo of the Sleep write
-            RawState = state;
+            if (suspended || locked || displayState == DisplayState.Off)
+                return DisplayState.Off;
+            return displayState;
+        }
+
+        EventResult ApplyEffective(DateTime now)
+        {
+            DisplayState effective = EffectiveState();
+            if (effective == RawState) return EventResult.NoChange;
+            RawState = effective;
             RawSince = now;
             return EventResult.Accepted;
+        }
+
+        public EventResult OnEvent(DisplayState state, DateTime now)
+        {
+            double sinceAction = (now - lastAction).TotalSeconds;
+            if (state != RawState && sinceAction < RefractorySeconds && state != DisplayState.Off && AppliedState == DisplayState.Off)
+                return EventResult.Swallowed; // probable echo of the Sleep write
+            displayState = state;
+            return ApplyEffective(now);
+        }
+
+        // Real user lock/unlock transitions are not LED-write echoes, so they bypass the echo guard.
+        public EventResult OnLockChanged(bool isLocked, DateTime now)
+        {
+            if (locked == isLocked) return EventResult.NoChange;
+            locked = isLocked;
+            return ApplyEffective(now);
+        }
+
+        // Suspend writes Sleep immediately before entering S3/modern standby.
+        // Keep displayState Off so an unattended automatic wake stays dark.
+        public void OnSuspend(DateTime now)
+        {
+            suspended = true;
+            displayState = DisplayState.Off;
+            RawState = DisplayState.Off;
+            AppliedState = DisplayState.Off;
+            RawSince = lastAction = now;
+        }
+
+        // Automatic wakes (maintenance) keep the lights off; interactive wakes restore
+        // displayState to On, while a locked session still keeps EffectiveState() Off.
+        public EventResult OnResume(bool interactive, DateTime now)
+        {
+            suspended = false;
+            if (interactive)
+                displayState = DisplayState.On;
+            return ApplyEffective(now);
         }
 
         public LedAction Tick(DateTime now)
@@ -127,10 +195,13 @@ namespace RgbAuto
             lastAction = now;
         }
 
-        // A manual tray choice becomes the believed display state, so the debounce timer
-        // keeps it instead of reverting to a stale raw state.
+        // A manual tray choice becomes the believed state, so the debounce timer
+        // keeps it instead of reverting to a stale raw/lock/suspend state.
         public void Manual(DisplayState target, DateTime now)
         {
+            displayState = target;
+            locked = false;
+            suspended = false;
             AppliedState = target;
             RawState = target;
             RawSince = lastAction = now;
@@ -255,8 +326,16 @@ namespace RgbAuto
         }
     }
 
+    // Minimal backend seam decoupling the daemon lifecycle from a specific LED stack.
+    internal interface ILedBackend
+    {
+        bool Init();
+        void Restore();
+        void Sleep();
+    }
+
     // LED control via the iGC.Lite native service stack (hardware requires a resident pumper).
-    internal class ServiceLed
+    internal class ServiceLed : ILedBackend
     {
         iGC.Lite.Service.LED.LEDAPIService svc;
         readonly List<string> ids = new List<string>();
@@ -290,6 +369,263 @@ namespace RgbAuto
         }
     }
 
+    // Self-contained Task Scheduler management via schtasks.exe + XML (no PowerShell, no VBScript).
+    public static class TaskScheduler
+    {
+        public const string LogonTaskName = "RGB Auto Off";
+        public const string WatchdogTaskName = "RGB Auto Off Watchdog";
+
+        static string Esc(string value)
+        {
+            return SecurityElement.Escape(value ?? string.Empty);
+        }
+
+        // No <RestartOnFailure>: yield exits (5/6) are non-zero and must not fight iGC.Lite.
+        public static string BuildLogonTaskXml(string exePath, string workDir, string userId)
+        {
+            string u = Esc(userId);
+            string exe = Esc(exePath);
+            string dir = Esc(workDir);
+            return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+                "  <RegistrationInfo>\r\n" +
+                "    <Description>Turn off RGB fan lights when display sleeps, locks, or system suspends; restore on wake</Description>\r\n" +
+                "  </RegistrationInfo>\r\n" +
+                "  <Triggers>\r\n" +
+                "    <LogonTrigger>\r\n" +
+                "      <Enabled>true</Enabled>\r\n" +
+                "      <UserId>" + u + "</UserId>\r\n" +
+                "    </LogonTrigger>\r\n" +
+                "  </Triggers>\r\n" +
+                "  <Principals>\r\n" +
+                "    <Principal id=\"Author\">\r\n" +
+                "      <UserId>" + u + "</UserId>\r\n" +
+                "      <LogonType>InteractiveToken</LogonType>\r\n" +
+                "      <RunLevel>LeastPrivilege</RunLevel>\r\n" +
+                "    </Principal>\r\n" +
+                "  </Principals>\r\n" +
+                "  <Settings>\r\n" +
+                "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+                "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+                "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+                "    <StartWhenAvailable>true</StartWhenAvailable>\r\n" +
+                "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+                "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+                "    <Enabled>true</Enabled>\r\n" +
+                "    <Hidden>false</Hidden>\r\n" +
+                "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n" +
+                "    <Priority>7</Priority>\r\n" +
+                "  </Settings>\r\n" +
+                "  <Actions Context=\"Author\">\r\n" +
+                "    <Exec>\r\n" +
+                "      <Command>" + exe + "</Command>\r\n" +
+                "      <WorkingDirectory>" + dir + "</WorkingDirectory>\r\n" +
+                "    </Exec>\r\n" +
+                "  </Actions>\r\n" +
+                "</Task>\r\n";
+        }
+
+        // Calls RgbAuto.exe --watchdog directly (GUI subsystem winexe = zero console flash, no VBScript).
+        public static string BuildWatchdogTaskXml(string exePath, string workDir, string userId, DateTime startAt)
+        {
+            string u = Esc(userId);
+            string exe = Esc(exePath);
+            string dir = Esc(workDir);
+            string start = startAt.ToString("yyyy-MM-ddTHH:mm:ss");
+            return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
+                "  <RegistrationInfo>\r\n" +
+                "    <Description>Relaunch RGB Auto Off daemon every 5 min if not running</Description>\r\n" +
+                "  </RegistrationInfo>\r\n" +
+                "  <Triggers>\r\n" +
+                "    <TimeTrigger>\r\n" +
+                "      <Repetition>\r\n" +
+                "        <Interval>PT5M</Interval>\r\n" +
+                "        <StopAtDurationEnd>false</StopAtDurationEnd>\r\n" +
+                "      </Repetition>\r\n" +
+                "      <StartBoundary>" + start + "</StartBoundary>\r\n" +
+                "      <Enabled>true</Enabled>\r\n" +
+                "    </TimeTrigger>\r\n" +
+                "  </Triggers>\r\n" +
+                "  <Principals>\r\n" +
+                "    <Principal id=\"Author\">\r\n" +
+                "      <UserId>" + u + "</UserId>\r\n" +
+                "      <LogonType>InteractiveToken</LogonType>\r\n" +
+                "      <RunLevel>LeastPrivilege</RunLevel>\r\n" +
+                "    </Principal>\r\n" +
+                "  </Principals>\r\n" +
+                "  <Settings>\r\n" +
+                "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n" +
+                "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n" +
+                "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n" +
+                "    <StartWhenAvailable>true</StartWhenAvailable>\r\n" +
+                "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n" +
+                "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n" +
+                "    <Enabled>true</Enabled>\r\n" +
+                "    <Hidden>false</Hidden>\r\n" +
+                "    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>\r\n" +
+                "    <Priority>7</Priority>\r\n" +
+                "  </Settings>\r\n" +
+                "  <Actions Context=\"Author\">\r\n" +
+                "    <Exec>\r\n" +
+                "      <Command>" + exe + "</Command>\r\n" +
+                "      <Arguments>--watchdog</Arguments>\r\n" +
+                "      <WorkingDirectory>" + dir + "</WorkingDirectory>\r\n" +
+                "    </Exec>\r\n" +
+                "  </Actions>\r\n" +
+                "</Task>\r\n";
+        }
+
+        static int RunSchtasks(string arguments, out string output)
+        {
+            output = string.Empty;
+            var stdout = new StringBuilder();
+            var stderr = new StringBuilder();
+            try
+            {
+                using (var p = new Process())
+                {
+                    p.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "schtasks.exe",
+                        Arguments = arguments,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) lock (stdout) { stdout.AppendLine(e.Data); }
+                    };
+                    p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null) lock (stderr) { stderr.AppendLine(e.Data); }
+                    };
+                    if (!p.Start()) { output = "schtasks did not start"; return -1; }
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(10000))
+                    {
+                        try { p.Kill(); } catch { }
+                        output = "schtasks timed out";
+                        return -1;
+                    }
+                    p.WaitForExit(); // flush async output buffers
+                    string errText;
+                    string outText;
+                    lock (stderr) { errText = stderr.ToString().Trim(); }
+                    lock (stdout) { outText = stdout.ToString().Trim(); }
+                    output = !string.IsNullOrEmpty(errText) ? errText : outText;
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                output = ex.Message;
+                return -1;
+            }
+        }
+
+        static bool TaskExists(string taskName)
+        {
+            string output;
+            return RunSchtasks("/Query /TN \"" + taskName + "\"", out output) == 0;
+        }
+
+        public static bool IsAutostartEnabled()
+        {
+            return TaskExists(LogonTaskName);
+        }
+
+        public static bool InstallTasks(string exePath, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            {
+                error = "Executable not found: " + exePath;
+                return false;
+            }
+            string workDir = Path.GetDirectoryName(exePath);
+            string userId;
+            try { userId = WindowsIdentity.GetCurrent().Name; }
+            catch { userId = Environment.UserName; }
+
+            string stamp = Guid.NewGuid().ToString("N");
+            string logonXmlPath = Path.Combine(Path.GetTempPath(), "rgbauto-logon-" + stamp + ".xml");
+            string watchdogXmlPath = Path.Combine(Path.GetTempPath(), "rgbauto-watchdog-" + stamp + ".xml");
+            try
+            {
+                File.WriteAllText(logonXmlPath, BuildLogonTaskXml(exePath, workDir, userId), Encoding.Unicode);
+                File.WriteAllText(watchdogXmlPath, BuildWatchdogTaskXml(exePath, workDir, userId, DateTime.Now.AddMinutes(1)), Encoding.Unicode);
+
+                string output;
+                int rc = RunSchtasks("/Create /TN \"" + LogonTaskName + "\" /XML \"" + logonXmlPath + "\" /F", out output);
+                if (rc != 0)
+                {
+                    error = "Failed to register logon task (exit " + rc + "): " + output;
+                    return false;
+                }
+                rc = RunSchtasks("/Create /TN \"" + WatchdogTaskName + "\" /XML \"" + watchdogXmlPath + "\" /F", out output);
+                if (rc != 0)
+                {
+                    error = "Failed to register watchdog task (exit " + rc + "): " + output;
+                    return false;
+                }
+                // Tray exit disables the watchdog; re-installing must bring it back.
+                rc = RunSchtasks("/Change /TN \"" + WatchdogTaskName + "\" /Enable", out output);
+                if (rc != 0)
+                {
+                    error = "Failed to enable watchdog task (exit " + rc + "): " + output;
+                    return false;
+                }
+                Log.W("tasks installed for " + exePath);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(logonXmlPath)) File.Delete(logonXmlPath); } catch { }
+                try { if (File.Exists(watchdogXmlPath)) File.Delete(watchdogXmlPath); } catch { }
+            }
+        }
+
+        public static bool UninstallTasks(out string error)
+        {
+            error = null;
+            foreach (string taskName in new string[] { LogonTaskName, WatchdogTaskName })
+            {
+                if (!TaskExists(taskName)) continue;
+                string output;
+                int rc = RunSchtasks("/Delete /TN \"" + taskName + "\" /F", out output);
+                if (rc != 0)
+                {
+                    error = "Failed to remove task '" + taskName + "' (exit " + rc + "): " + output;
+                    return false;
+                }
+            }
+            Log.W("tasks removed");
+            return true;
+        }
+
+        // Tray exit must not be resurrected: disable the watchdog task (fails open - we still exit).
+        // Only the tray path does this; yield/crash exits keep the watchdog alive on purpose.
+        public static void DisableWatchdog()
+        {
+            string output;
+            int rc = RunSchtasks("/Change /TN \"" + WatchdogTaskName + "\" /Disable", out output);
+            if (rc == 0)
+                Log.W("disable watchdog: ok");
+            else
+                Log.W("disable watchdog: exit " + rc + (string.IsNullOrEmpty(output) ? "" : " (" + output + ")"));
+        }
+    }
+
     internal class MainForm : Form
     {
         static readonly DateTime MonoOrigin = DateTime.UtcNow;
@@ -297,10 +633,12 @@ namespace RgbAuto
         static DateTime MonotonicNow() { return MonoOrigin + MonoClock.Elapsed; }
 
         IntPtr regHandle;
-        ServiceLed drv;
+        bool wtsRegistered;
+        ILedBackend drv;
         bool ledInitialized; // true once the LED stack is live (drives the spawn-failure fallback)
         NotifyIcon trayIcon;
         ContextMenuStrip trayMenu;
+        ToolStripMenuItem miAutostart;
         Icon iconOn, iconOff; // cached; created once, destroyed on close
         Debounce deb; // debounce/echo-guard decisions; created in OnLoad, unit-tested via selftest
         System.Windows.Forms.Timer tmr;
@@ -432,19 +770,29 @@ namespace RgbAuto
             // 立即关灯
             var miOff = new ToolStripMenuItem("\u7acb\u5373\u5173\u706f");
             miOff.Click += delegate { ManualSet(DisplayState.Off); };
-            // 退出（停用看门狗后直接退出，灯保持当前状态不变；重新运行 setup_autostart.ps1 或手动启动即恢复）
+            // 开机自启
+            miAutostart = new ToolStripMenuItem("\u5f00\u673a\u81ea\u542f");
+            miAutostart.Click += delegate { ToggleAutostart(); };
+            // 退出（停用看门狗后直接退出，灯保持当前状态不变；重新运行 install.cmd 或开启自启即恢复）
             var miExit = new ToolStripMenuItem("\u9000\u51fa");
             miExit.Click += delegate
             {
                 Log.W("exit requested from tray; disabling watchdog, leaving lights as-is");
-                DisableWatchdog();
+                TaskScheduler.DisableWatchdog();
                 // a never-shown form is not in OpenForms, so Application.Exit alone
                 // would skip OnFormClosing and leak the tray icon
                 CleanupOnExit();
                 Application.Exit();
             };
+            trayMenu.Opening += delegate
+            {
+                try { miAutostart.Checked = TaskScheduler.IsAutostartEnabled(); }
+                catch { }
+            };
             trayMenu.Items.Add(miRestore);
             trayMenu.Items.Add(miOff);
+            trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(miAutostart);
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(miExit);
             trayIcon.ContextMenuStrip = trayMenu;
@@ -453,28 +801,26 @@ namespace RgbAuto
             trayIcon.ShowBalloonTip(3000);
         }
 
-        // Tray exit must not be resurrected: disable the watchdog task (fails open - we still exit).
-        // Only the tray path does this; yield/crash exits keep the watchdog alive on purpose.
-        static void DisableWatchdog()
+        void ToggleAutostart()
         {
-            const string task = "RGB Auto Off Watchdog";
-            try
+            string err;
+            bool enabled = TaskScheduler.IsAutostartEnabled();
+            bool ok = enabled
+                ? TaskScheduler.UninstallTasks(out err)
+                : TaskScheduler.InstallTasks(Application.ExecutablePath, out err);
+            if (ok)
             {
-                using (var p = Process.Start(new ProcessStartInfo
-                {
-                    FileName = "schtasks.exe",
-                    Arguments = "/Change /TN \"" + task + "\" /Disable",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                }))
-                {
-                    if (p == null) { Log.W("disable watchdog: schtasks did not start"); return; }
-                    if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } Log.W("disable watchdog: schtasks timed out"); return; }
-                    Log.W("disable watchdog: schtasks exit " + p.ExitCode + (p.ExitCode == 0 ? "" : " (watchdog will still relaunch the daemon)"));
-                }
+                miAutostart.Checked = !enabled;
+                string tip = !enabled
+                    ? "\u5df2\u5f00\u542f\u5f00\u673a\u81ea\u542f\u4e0e\u5b88\u62a4"  // 已开启开机自启与守护
+                    : "\u5df2\u5173\u95ed\u5f00\u673a\u81ea\u542f\u4e0e\u5b88\u62a4"; // 已关闭开机自启与守护
+                try { trayIcon.ShowBalloonTip(2500, "RGB Auto", tip, ToolTipIcon.Info); } catch { }
             }
-            catch (Exception ex) { Log.W("disable watchdog failed: " + ex.Message); }
+            else
+            {
+                Log.W("toggle autostart failed: " + err);
+                try { trayIcon.ShowBalloonTip(3500, "RGB Auto", "\u64cd\u4f5c\u5931\u8d25\uff1a" + err, ToolTipIcon.Warning); } catch { }
+            }
         }
 
         void ManualSet(DisplayState target)
@@ -550,6 +896,9 @@ namespace RgbAuto
             Guid g = Native.GUID_CONSOLE_DISPLAY_STATE;
             regHandle = Native.RegisterPowerSettingNotification(Handle, ref g, Native.DEVICE_NOTIFY_WINDOW_HANDLE);
             Log.W("registered display-state notify, handle=" + regHandle);
+            try { wtsRegistered = Native.WTSRegisterSessionNotification(Handle, Native.NOTIFY_FOR_THIS_SESSION); }
+            catch (Exception ex) { wtsRegistered = false; Log.W("session-lock notify failed: " + ex.Message); }
+            Log.W("registered session-lock notify, ok=" + wtsRegistered);
             // initial state: display is on -> apply configured effect
             try { drv.Restore(); }
             catch (Exception ex) { Log.W("initial restore failed: " + ex.Message); }
@@ -603,8 +952,47 @@ namespace RgbAuto
             if (Native.TryDecodeDisplayState(ref m, out state))
             {
                 Log.W("display state -> " + state);
-                if (deb.OnEvent(state, MonotonicNow()) == EventResult.Swallowed)
+                if (deb != null && deb.OnEvent(state, MonotonicNow()) == EventResult.Swallowed)
                     Log.W("ignored (probable echo of Sleep write)");
+            }
+            else if (m.Msg == Native.WM_WTSSESSION_CHANGE && deb != null)
+            {
+                int ev = m.WParam.ToInt32();
+                if (ev == Native.WTS_SESSION_LOCK)
+                {
+                    Log.W("session -> Locked");
+                    deb.OnLockChanged(true, MonotonicNow());
+                }
+                else if (ev == Native.WTS_SESSION_UNLOCK)
+                {
+                    Log.W("session -> Unlocked");
+                    deb.OnLockChanged(false, MonotonicNow());
+                }
+            }
+            else if (m.Msg == Native.WM_POWERBROADCAST && deb != null)
+            {
+                int wp = m.WParam.ToInt32();
+                if (wp == Native.PBT_APMSUSPEND)
+                {
+                    if (drv != null && deb.AppliedState != DisplayState.Off)
+                    {
+                        try { drv.Sleep(); }
+                        catch (Exception ex) { Log.W("suspend sleep failed: " + ex.Message); }
+                    }
+                    deb.OnSuspend(MonotonicNow());
+                    SetTrayIcon();
+                    Log.W("system suspending -> lights off");
+                }
+                else if (wp == Native.PBT_APMRESUMEAUTOMATIC)
+                {
+                    Log.W("system resumed (automatic)");
+                    deb.OnResume(false, MonotonicNow());
+                }
+                else if (wp == Native.PBT_APMRESUMESUSPEND)
+                {
+                    Log.W("system resumed (interactive)");
+                    deb.OnResume(true, MonotonicNow());
+                }
             }
             base.WndProc(ref m);
         }
@@ -613,6 +1001,7 @@ namespace RgbAuto
         {
             if (Interlocked.Exchange(ref cleanedUp, 1) != 0) return;
             if (tmr != null) { try { tmr.Stop(); tmr.Dispose(); } catch { } tmr = null; }
+            if (wtsRegistered) { try { Native.WTSUnRegisterSessionNotification(Handle); } catch { } wtsRegistered = false; }
             if (regHandle != IntPtr.Zero) { try { Native.UnregisterPowerSettingNotification(regHandle); } catch { } regHandle = IntPtr.Zero; }
             if (trayIcon != null) { try { trayIcon.Visible = false; trayIcon.Dispose(); } catch { } trayIcon = null; }
             if (trayMenu != null) { try { trayMenu.Dispose(); } catch { } trayMenu = null; }
@@ -724,6 +1113,88 @@ namespace RgbAuto
             Log.W(source + ": " + ex.GetType().Name + ": " + ex.Message + "\r\n" + ex.StackTrace);
         }
 
+        static int RunWatchdog()
+        {
+            bool acquired = false;
+            using (var single = new Mutex(false, MutexName))
+            {
+                try { acquired = single.WaitOne(0); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) return ExitOk; // daemon or deferred instance is already active
+                try { single.ReleaseMutex(); } catch { }
+            }
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = Application.ExecutablePath,
+                    WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                })) { }
+                Log.W("watchdog: no RgbAuto instance, relaunched");
+                return ExitOk;
+            }
+            catch (Exception ex)
+            {
+                Log.W("watchdog relaunch failed: " + ex.Message);
+                return 1;
+            }
+        }
+
+        static int RunInstall()
+        {
+            Native.AttachConsole(-1);
+            if (!IsValidLiteDir(LiteDir))
+                Console.WriteLine("WARNING: iGC.Lite was not detected at " + LiteDir + ". Install iGC.Lite before running RGB Auto Off (or set RGB_AUTO_LITE_DIR).");
+            string err;
+            if (!TaskScheduler.InstallTasks(Application.ExecutablePath, out err))
+            {
+                Console.WriteLine("RGB Auto Off install failed: " + err);
+                Console.Out.Flush();
+                return 1;
+            }
+            Console.WriteLine("RGB Auto Off autostart and watchdog tasks installed.");
+            Console.Out.Flush();
+            return ExitOk;
+        }
+
+        static int RunUninstall()
+        {
+            Native.AttachConsole(-1);
+            string err;
+            if (!TaskScheduler.UninstallTasks(out err))
+            {
+                Console.WriteLine("RGB Auto Off uninstall failed: " + err);
+                Console.Out.Flush();
+                return 1;
+            }
+            int selfPid = Process.GetCurrentProcess().Id;
+            Process[] procs = null;
+            try
+            {
+                procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Application.ExecutablePath));
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    if (procs[i].Id == selfPid) continue;
+                    try { procs[i].Kill(); } catch { }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (procs != null)
+                {
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        try { procs[i].Dispose(); } catch { }
+                    }
+                }
+            }
+            Console.WriteLine("RGB Auto Off stopped and removed (daemon, watchdog, autostart).");
+            Console.Out.Flush();
+            return ExitOk;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -735,6 +1206,13 @@ namespace RgbAuto
             {
                 LogException("ui thread exception", e.Exception);
             };
+
+            if (args.Length > 0)
+            {
+                if (args[0] == "--watchdog") return RunWatchdog();
+                if (args[0] == "--install") return RunInstall();
+                if (args[0] == "--uninstall") return RunUninstall();
+            }
 
             bool deferred = args.Length > 0 && args[0] == "--deferred";
             // Single instance (daemon or deferred) per session; exit 0 on duplicates so

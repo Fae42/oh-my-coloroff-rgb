@@ -473,6 +473,80 @@ namespace RgbAuto
             // --- LiteDir resolver sanity ---
             Check(!string.IsNullOrEmpty(Program.ResolveLiteDir()), "ResolveLiteDir returns non-empty path");
 
+            // --- P1: lock screen turns lights off & stays off ---
+            d = new Debounce(t0);
+            Check(d.OnLockChanged(true, t0.AddHours(1)) == EventResult.Accepted, "lock while screen on accepted");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(1.4)) == LedAction.None, "no sleep before lock stable 1.5s");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(1.6)) == LedAction.Sleep, "sleep once lock stable 1.5s");
+            d.Commit(LedAction.Sleep, t0.AddHours(1).AddSeconds(1.6));
+            Check(d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(2.5)) == EventResult.Swallowed, "on echo inside refractory after lock sleep swallowed");
+
+            // --- P1: display on while locked never restores ---
+            d = new Debounce(t0);
+            d.OnLockChanged(true, t0.AddHours(1));
+            d.Commit(LedAction.Sleep, t0.AddHours(1).AddSeconds(2));
+            d.OnEvent(DisplayState.Off, t0.AddHours(1).AddSeconds(10));
+            Check(d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(20)) == EventResult.NoChange, "display on while locked is no-change");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(30)) == LedAction.None, "no restore while still locked");
+
+            // --- P1: unlock with display on restores after 1.0s ---
+            Check(d.OnLockChanged(false, t0.AddHours(1).AddSeconds(40)) == EventResult.Accepted, "unlock with display on accepted");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(40.9)) == LedAction.None, "no restore before unlock stable 1.0s");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(41.1)) == LedAction.Restore, "restore once unlock stable 1.0s");
+
+            // --- P1: quick lock/unlock flicker cancels sleep ---
+            d = new Debounce(t0);
+            d.OnLockChanged(true, t0.AddHours(1));
+            d.OnLockChanged(false, t0.AddHours(1).AddSeconds(0.5));
+            Check(d.Tick(t0.AddHours(1).AddSeconds(5)) == LedAction.None, "quick unlock cancels lock sleep");
+
+            // --- P1: unlock while display is still off waits for display on ---
+            d = new Debounce(t0);
+            d.OnLockChanged(true, t0.AddHours(1));
+            d.Commit(LedAction.Sleep, t0.AddHours(1).AddSeconds(2));
+            d.OnEvent(DisplayState.Off, t0.AddHours(1).AddSeconds(10));
+            Check(d.OnLockChanged(false, t0.AddHours(1).AddSeconds(20)) == EventResult.NoChange, "unlock while display off stays off");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(25)) == LedAction.None, "no restore until display comes on");
+            Check(d.OnEvent(DisplayState.On, t0.AddHours(1).AddSeconds(30)) == EventResult.Accepted, "display on after unlock accepted");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(31.1)) == LedAction.Restore, "restore once display is on after unlock");
+
+            // --- P1: lock then unlock while display stays on the whole time ---
+            d = new Debounce(t0);
+            d.OnLockChanged(true, t0.AddHours(1));
+            d.Commit(LedAction.Sleep, t0.AddHours(1).AddSeconds(2));
+            Check(d.OnLockChanged(false, t0.AddHours(1).AddSeconds(10)) == EventResult.Accepted, "unlock with continuously on display accepted");
+            Check(d.Tick(t0.AddHours(1).AddSeconds(11.1)) == LedAction.Restore, "restore after unlock with continuously on display");
+
+            // --- P1: system suspend and resume ---
+            d = new Debounce(t0);
+            d.OnSuspend(t0.AddHours(1));
+            Check(d.AppliedState == DisplayState.Off && d.RawState == DisplayState.Off && d.IsSuspended, "suspend marks state off and suspended");
+            Check(d.OnResume(false, t0.AddHours(2)) == EventResult.NoChange, "automatic wake stays off");
+            Check(d.Tick(t0.AddHours(2).AddSeconds(10)) == LedAction.None, "no restore after automatic wake");
+
+            d = new Debounce(t0);
+            d.OnSuspend(t0.AddHours(1));
+            Check(d.OnResume(true, t0.AddHours(2)) == EventResult.Accepted, "interactive wake without lock accepted");
+            Check(d.Tick(t0.AddHours(2).AddSeconds(1.1)) == LedAction.Restore, "restore 1.0s after interactive wake");
+
+            d = new Debounce(t0);
+            d.OnLockChanged(true, t0.AddHours(1));
+            d.OnSuspend(t0.AddHours(1).AddSeconds(10));
+            Check(d.OnResume(true, t0.AddHours(2)) == EventResult.NoChange, "interactive wake while locked stays off");
+            Check(d.Tick(t0.AddHours(2).AddSeconds(10)) == LedAction.None, "no restore on wake while locked");
+            Check(d.OnLockChanged(false, t0.AddHours(2).AddSeconds(20)) == EventResult.Accepted, "unlock after wake accepted");
+            Check(d.Tick(t0.AddHours(2).AddSeconds(21.1)) == LedAction.Restore, "restore after wake then unlock");
+
+            // --- P0: Task Scheduler XML invariants ---
+            string logonXml = TaskScheduler.BuildLogonTaskXml(@"C:\My Apps\A&B\RgbAuto.exe", @"C:\My Apps\A&B", @"PC\User");
+            Check(logonXml.Contains("<LogonTrigger>") && logonXml.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"), "logon XML has LogonTrigger and PT0S limit");
+            Check(!logonXml.Contains("<RestartOnFailure>"), "logon XML has no RestartOnFailure");
+            Check(logonXml.Contains("A&amp;B"), "logon XML escapes special characters in paths");
+
+            string wdXml = TaskScheduler.BuildWatchdogTaskXml(@"C:\My Apps\RgbAuto.exe", @"C:\My Apps", @"PC\User", new DateTime(2026, 12, 24, 1, 2, 3));
+            Check(wdXml.Contains("<Arguments>--watchdog</Arguments>") && wdXml.Contains("<Interval>PT5M</Interval>") && wdXml.Contains("<StopAtDurationEnd>false</StopAtDurationEnd>"), "watchdog XML invokes --watchdog every 5m indefinitely");
+            Check(wdXml.IndexOf("wscript", StringComparison.OrdinalIgnoreCase) < 0 && wdXml.IndexOf("watchdog.vbs", StringComparison.OrdinalIgnoreCase) < 0 && wdXml.IndexOf("powershell", StringComparison.OrdinalIgnoreCase) < 0, "watchdog XML has no VBScript or PowerShell");
+
             Console.WriteLine(failures == 0 ? "\r\nALL PASS" : "\r\n" + failures + " FAILURES");
             Console.Out.Flush();
             return failures == 0 ? 0 : 1;

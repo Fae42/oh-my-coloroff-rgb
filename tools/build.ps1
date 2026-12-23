@@ -139,17 +139,13 @@ if ($Package) {
     $stageParent = Join-Path ([System.IO.Path]::GetTempPath()) ("oh-my-coloroff-rgb-stage-" + [Guid]::NewGuid().ToString('N'))
     $stageRoot = Join-Path $stageParent 'oh-my-coloroff-rgb'
     $stageBin = Join-Path $stageRoot 'bin'
-    $stageScripts = Join-Path $stageRoot 'scripts'
     $verifyDir = Join-Path ([System.IO.Path]::GetTempPath()) ("oh-my-coloroff-rgb-verify-" + [Guid]::NewGuid().ToString('N'))
 
     try {
-        New-Item -ItemType Directory -Path $stageBin, $stageScripts -Force | Out-Null
+        New-Item -ItemType Directory -Path $stageBin -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $root 'install.cmd') -Destination $stageRoot
         Copy-Item -LiteralPath (Join-Path $root 'uninstall.cmd') -Destination $stageRoot
         Copy-Item -LiteralPath $daemonExe -Destination $stageBin
-        foreach ($s in @('setup_autostart.ps1', 'remove_autostart.ps1', 'watchdog.ps1', 'watchdog.vbs')) {
-            Copy-Item -LiteralPath (Join-Path $root "scripts\$s") -Destination $stageScripts
-        }
 
         if (Test-Path -LiteralPath $zipPath) {
             Remove-Item -LiteralPath $zipPath -Force

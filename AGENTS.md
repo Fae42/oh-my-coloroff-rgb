@@ -45,16 +45,15 @@ refactors, test scaffolding) belong in commit messages, not in the notes.
 
 Publish two assets built from the SAME `bin\RgbAuto.exe`: the portable `RgbAuto.exe`
 and the installer `oh-my-coloroff-rgb-win-x64.zip`. The ZIP layout is
-`oh-my-coloroff-rgb/{install.cmd, uninstall.cmd, bin/RgbAuto.exe, scripts/*}` (all
-four scripts). Users only double-click the root `.cmd` files; `install.cmd` also
+`oh-my-coloroff-rgb/{install.cmd, uninstall.cmd, bin/RgbAuto.exe}`. Users only double-click
+the root `.cmd` files; `install.cmd` delegates to `bin\RgbAuto.exe --install` and then
 starts the daemon after successful setup. The tasks reference the extracted folder,
 so the README tells users to keep it. Verify from a path containing spaces, verify
-that missing scripts produce a non-zero exit without starting the daemon, and check
-that the ZIP exe and portable exe have identical SHA256 hashes.
+that missing `bin\RgbAuto.exe` produces a non-zero exit without starting the daemon,
+and check that the ZIP exe and portable exe have identical SHA256 hashes.
 
 In the `.cmd` wrappers, compare `%ERRORLEVEL%` explicitly with 0. Do NOT simplify to
-`if errorlevel 1`: PowerShell returned `-196608` for a missing `-File` in testing,
-and a positive-only check lets the installer continue after a failure.
+`if errorlevel 1`: negative exit codes would bypass a positive-only check.
 
 ## Architecture invariants (do not break)
 
@@ -68,13 +67,20 @@ and a positive-only check lets the installer continue after a failure.
   what brings the daemon back once the condition clears.
 - **The logon scheduled task must NOT have a restart-on-failure count**: yield exits
   use non-zero codes by design and a restart policy would fight iGC.Lite for hardware.
+  `TaskScheduler.BuildLogonTaskXml` sets `<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`
+  and omits `<RestartOnFailure>`.
 - **The watchdog must only cover unexpected death**: tray Exit disables the
   `RGB Auto Off Watchdog` task (via `schtasks /Disable`, no elevation needed for own
-  tasks); `install.cmd` (via `scripts\setup_autostart.ps1`) re-enables it.
-- **The watchdog task action must stay windowless**: it fires every 5 minutes, and a
-  direct `powershell.exe` action flashes a console window even with `-WindowStyle
-  Hidden` (the flash steals focus from fullscreen apps). Route the task through
-  `scripts\watchdog.vbs` (wscript) — never point it at powershell.exe directly.
+  tasks); `install.cmd` (or toggling autostart in the tray menu) re-enables it.
+- **The watchdog task action must stay windowless and dependency-free**: it invokes
+  `bin\RgbAuto.exe --watchdog` directly (GUI-subsystem `winexe`, zero console flash,
+  no VBScript / `wscript.exe` / `powershell.exe` — Windows 11 is deprecating VBScript).
+- **Triggers**: `MainForm` handles display power (`GUID_CONSOLE_DISPLAY_STATE`), session
+  lock/unlock (`WTSRegisterSessionNotification`), and system suspend/resume
+  (`PBT_APMSUSPEND` writes `Sleep` immediately; `PBT_APMRESUMEAUTOMATIC` stays off;
+  `PBT_APMRESUMESUSPEND` restores when unlocked).
+- **Minimal backend seam**: `ILedBackend` decouples `MainForm` from `ServiceLed` without
+  adding extra dependencies or runtime overhead.
 - **The daemon window is never shown**: `CreateParams` strips WS_VISIBLE and
   `SetVisibleCore` denies every show (a shown form is a blank white box in Alt+Tab;
   minimizing is not enough — launchers can hijack the first ShowWindow). `Load` never
@@ -93,8 +99,8 @@ and a positive-only check lets the installer continue after a failure.
 - **`LiteDir` auto-detection** checks `RGB_AUTO_LITE_DIR`, then `C:\Program Files\iGC.Lite`,
   then HKLM Uninstall registry keys (64/32-bit views). `Program.Bootstrap()` returns `false`
   if `iGameAPI.Contracts.dll` is missing (daemon exits with `ExitLiteNotFound = 2`).
-- Scripts derive the install dir from `$MyInvocation.MyCommand.Path` — keep them
-  location-independent; no machine-specific paths in the repo.
+- Keep paths location-independent (derived from `Application.ExecutablePath` / `$PSScriptRoot`);
+  no machine-specific paths in the repo.
 
 ## Hardware findings (empirical — trust these over intuition)
 

@@ -33,16 +33,16 @@ Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https
 | :--- | :--- | :--- |
 | Download | [`oh-my-coloroff-rgb-win-x64.zip`](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) | [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) |
 | Setup | Extract and double-click `install.cmd` | Double-click to run |
-| Start at logon | ✅ Logon task registered | ❌ No |
-| Crash relaunch | ✅ 5-min windowless watchdog | ❌ No |
-| Uninstall | Run `uninstall.cmd`, then delete folder | Exit from tray, then delete file |
+| Start at logon | ✅ Logon task registered | ✅ Toggle from tray menu |
+| Crash relaunch | ✅ 5-min native windowless watchdog | ✅ Included when autostart is enabled |
+| Uninstall | Run `uninstall.cmd`, then delete folder | Disable autostart, exit, delete file |
 
 ## Features
 
-- **Follows your display**: lights go off once Windows turns the display off and return with your saved effect when it comes back on.
+- **Follows display, lock, and suspend**: lights go off when the display turns off, when you lock Windows (`Win+L`), or right before system suspend; they return when the screen comes back on, unlocks, or wakes interactively (unattended maintenance wakes stay dark).
 - **Works with iGC.Lite**: keep setting effects in iGC.Lite; the app steps aside while you use it and takes over again when you close it.
-- **Quiet and windowless**: no visible window and nothing in Alt+Tab; the watchdog runs via `wscript` without flashing a console or stealing focus.
-- **Stays running**: starts at boot after installation and relaunches after an unexpected exit; choosing **Exit** in the tray keeps it stopped.
+- **Single-file, quiet, windowless**: no visible window and nothing in Alt+Tab; built-in `--watchdog` / `--install` / `--uninstall` mean zero VBScript, zero PowerShell, and zero console flashes.
+- **Stays running**: starts at boot and relaunches after an unexpected exit; choosing **Exit** in the tray keeps it stopped.
 
 ### Tray icon & menu
 
@@ -50,8 +50,9 @@ Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https
 | :--- | :--- |
 | 🟡 Yellow dot | Lights are currently believed to be on |
 | ⚪ Gray dot | Lights are currently believed to be off |
-| 恢复灯效 (Restore) | Immediately restore the saved iGC.Lite effect until the next display change |
-| 立即关灯 (Lights off) | Immediately turn lights off until the next display change |
+| 恢复灯效 (Restore) | Immediately restore the saved iGC.Lite effect until the next state change |
+| 立即关灯 (Lights off) | Immediately turn lights off until the next state change |
+| 开机自启 (Autostart) | Toggle logon autostart and the 5-min native windowless watchdog |
 | 退出 (Exit) | Stop this run and disable the watchdog (boot task remains); run `install.cmd` again to re-enable |
 
 ## Everyday use
@@ -69,8 +70,8 @@ Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https
 Tested on another Colorful motherboard? Please share your result using the [compatibility report template](../../issues/new?template=compatibility.yml).
 
 Other limitations:
-- Handles display sleep, not system sleep or hibernation.
 - Depends on iGC.Lite components, so a vendor update may require compatibility changes.
+- Lights-off on system suspend depends on the motherboard honoring the final `Sleep` write before entering S3/standby; some boards may also need standby power settings (e.g. ErP) adjusted in BIOS.
 
 ## FAQ
 
@@ -98,12 +99,15 @@ Key events and errors are logged to `bin\rgbrun.log` (automatically rotated to `
 ```mermaid
 flowchart LR
     A["Display power event<br/>(Off / On / Dim)"] --> B["Debounce & 3s one-way echo guard"]
-    B -->|Off stable 1.5s| C["Send Sleep effect<br/>(all detected devices)"]
-    B -->|On/Dim stable 1.0s| D["Restore saved<br/>iGC.Lite config"]
+    L["Session lock event<br/>(Lock / Unlock)"] --> B
+    S["Before suspend<br/>(PBT_APMSUSPEND)"] --> C["Send Sleep effect<br/>(all detected devices)"]
+    R["System resume<br/>(auto / interactive)"] --> B
+    B -->|Off / Lock stable 1.5s| C
+    B -->|On / Unlock stable 1.0s| D["Restore saved<br/>iGC.Lite config"]
     E["iGC.Lite launch detected"] --> F["Spawn --deferred<br/>wait & resume"]
 ```
 
-The app listens for Windows `GUID_CONSOLE_DISPLAY_STATE` notifications and drives a debounce state machine from a monotonic clock: once the display stays off for 1.5 s, it sends the sleep effect to every lighting device found; once it stays on for 1.0 s, it restores the saved iGC.Lite configuration. A 3 s refractory window and one-way echo guard prevent feedback loops caused by fake power events emitted after LED writes.
+The app listens for `GUID_CONSOLE_DISPLAY_STATE`, session lock notifications (`WTSRegisterSessionNotification`), and suspend/resume broadcasts (`PBT_APMSUSPEND` / `PBT_APMRESUME*`), driving a debounce state machine from a monotonic clock: once display-off or lock holds for 1.5 s, it sends the sleep effect to every lighting device found; before suspend it writes `Sleep` immediately and keeps lights off on automatic maintenance wakes; once display-on, unlock, or interactive wake holds for 1.0 s, it restores the saved iGC.Lite configuration. A 3 s refractory window and one-way echo guard prevent feedback loops caused by fake power events emitted after LED writes. The installer ZIP contains only `install.cmd`, `uninstall.cmd`, and `bin/RgbAuto.exe`; task management and the watchdog are built directly into `RgbAuto.exe` (`--install` / `--uninstall` / `--watchdog`).
 
 ### Build from source
 

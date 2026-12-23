@@ -2,6 +2,12 @@
   <img src="assets/banner.png" alt="oh-my-coloroff-rgb banner">
 </p>
 <p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Fae42/oh-my-coloroff-rgb?label=Release&color=29abe2" alt="Latest Release"></a>
+  <a href="../../releases"><img src="https://img.shields.io/github/downloads/Fae42/oh-my-coloroff-rgb/total?label=Downloads&color=2ecc71" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0078d4" alt="Windows 10/11 x64">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Fae42/oh-my-coloroff-rgb?color=f1c40f" alt="MIT License"></a>
+</p>
+<p align="center">
   简体中文 | <a href="README.en.md">English</a>
 </p>
 
@@ -11,29 +17,60 @@
 
 ## 快速开始（30 秒）
 
-需要 Windows 10/11、**七彩虹主板**和**已安装 [iGC.Lite](https://www.colorful.cn)**。
+需要 Windows 10/11（x64）、**七彩虹主板**和**已安装 [iGC.Lite](https://www.colorful.cn)**。
 
 ### 安装版（推荐）
 
 1. 下载[安装版 ZIP](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip)，解压到一个准备长期保留的文件夹。
 2. 双击 `install.cmd`。程序会立即启动并设置开机自启，托盘出现黄点就可以了。
 
-**绿色版**：下载 [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe)，双击直接运行；不安装，也不设置开机自启或自动拉起。
+> [!TIP]
+> 计划任务会引用解压目录，安装后请勿移动或删除该文件夹。由于程序未购买商业代码签名证书，若首次运行遇到 Windows SmartScreen 拦截，点击 **更多信息 → 仍要运行** 即可。
 
-**卸载**：双击安装版文件夹里的 `uninstall.cmd`，然后删除文件夹。
+### 版本对比
+
+| 项目 | 安装版（ZIP） | 绿色版（`RgbAuto.exe`） |
+| :--- | :--- | :--- |
+| 下载地址 | [`oh-my-coloroff-rgb-win-x64.zip`](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) | [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) |
+| 运行方式 | 解压后双击 `install.cmd` | 双击直接运行 |
+| 开机自启 | ✅ 自动注册登录任务 | ❌ 无 |
+| 意外退出拉起 | ✅ 5 分钟无窗看门狗 | ❌ 无 |
+| 卸载方式 | 双击 `uninstall.cmd` 后删除文件夹 | 托盘退出后删除文件 |
 
 ## 特性
 
-- **跟着屏幕走**：Windows 熄屏时自动关灯，屏幕点亮后恢复原来的灯效。
-- **和 iGC.Lite 配合**：灯效继续在 iGC.Lite 里设置；打开它调灯时，本程序会自动让位。
-- **托盘就能操作**：黄点表示灯亮、灰点表示灯灭；右键可恢复灯效、立即关灯或退出。
-- **放着就行**：安装后开机自启，程序意外退出也会自动拉起。
+- **跟着屏幕走**：Windows 熄屏稳定后自动关灯，屏幕点亮后恢复原来的灯效。
+- **和 iGC.Lite 配合**：灯效继续在 iGC.Lite 里设置；打开它调灯时，本程序会自动让位，关闭后重新接管。
+- **安静无打扰**：无主窗口、无 Alt+Tab 残留，看门狗通过 `wscript` 无窗执行，不抢全屏焦点。
+- **放着就行**：安装后开机自启，程序意外退出也会自动拉起；手动从托盘退出则不会重启。
+
+### 托盘图标与右键菜单
+
+| 状态 / 菜单 | 说明 |
+| :--- | :--- |
+| 🟡 黄点 | 当前认为灯光处于开启状态 |
+| ⚪ 灰点 | 当前认为灯光处于关闭状态 |
+| 恢复灯效 | 立即恢复 iGC.Lite 保存的灯效，并保持到下次屏幕状态变化 |
+| 立即关灯 | 立即关闭灯光，并保持到下次屏幕状态变化 |
+| 退出 | 停止本次运行并停用看门狗（保留开机任务）；重新运行 `install.cmd` 可恢复 |
 
 ## 日常使用
 
-- **调灯效**：打开 iGC.Lite，调好后关闭，本程序会重新接管。
+- **调灯效**：打开 iGC.Lite，调好后关闭，本程序会自动重新接管。
 - **临时开灯或关灯**：使用托盘右键菜单，效果会保持到下一次屏幕状态变化。
 - **暂时停用**：选择托盘“退出”。程序不会被自动拉起，但开机任务仍在；重新运行 `install.cmd` 可恢复全部功能。
+
+## 支持范围与兼容性
+
+| 主板型号 | iGC.Lite 版本 | 状态 |
+| :--- | :--- | :--- |
+| BATTLE-AX B760M-WHITE WIFI D5 | 2.0.0.3 | ✅ 已验证 |
+
+如果你在其他七彩虹主板上测试过，欢迎通过[兼容性反馈模板](../../issues/new?template=compatibility.yml)提交结果，帮助完善列表。
+
+其他限制：
+- 只处理显示器熄屏，不处理系统睡眠或休眠。
+- 依赖 iGC.Lite 的组件，厂商更新后可能需要适配。
 
 ## 常见问题
 
@@ -41,29 +78,49 @@
 
 七彩虹这些设备的灯控依赖厂商组件，OpenRGB 目前不支持。本程序只调用电脑里已有的 iGC.Lite 组件，不修改也不打包它们，所以需要先安装 iGC.Lite。
 
+### iGC.Lite 没装在 C 盘默认路径怎么办？
+
+程序会自动探测 `C:\Program Files\iGC.Lite` 以及 Windows 安装注册表中的 `iGC.Lite` 路径。如果你使用的是绿色免安装位置，可设置环境变量 `RGB_AUTO_LITE_DIR` 指向包含 `iGameAPI.Contracts.dll` 的目录。
+
 ### 退出和卸载有什么区别？
 
-托盘“退出”只是停止本次运行，开机任务仍在。`uninstall.cmd` 会停止程序并删除开机任务和自动拉起任务，之后删除文件夹即可。
+托盘“退出”只是停止本次运行并停用看门狗，开机任务仍在。`uninstall.cmd` 会停止程序并删除开机任务和自动拉起任务，之后删除文件夹即可。
 
-## 支持范围与限制
+### 遇到问题怎么排查？
 
-- 目前只在 **BATTLE-AX B760M-WHITE WIFI D5** 上验证过，其他七彩虹型号可能表现不同。
-- 只处理显示器熄屏，不处理系统睡眠或休眠。
-- 依赖 iGC.Lite 的组件，厂商更新后可能需要适配。
+程序会在 `bin\rgbrun.log`（超过 1 MB 自动轮转为 `.1`）记录关键事件与错误。反馈问题时请使用 [Bug 报告模板](../../issues/new?template=bug_report.yml)并附上相关日志片段。
 
 <details>
 <summary><strong>技术细节与源码构建</strong></summary>
 
 ### 工作原理
 
-程序监听 Windows 显示器电源通知：熄屏稳定后，向所有识别到的灯控设备发送睡眠灯效；亮屏后恢复 iGC.Lite 保存的配置。连续状态判断和写灯后的事件过滤用于避免灯光来回切换。
+```mermaid
+flowchart LR
+    A["显示器电源通知<br/>(Off / On / Dim)"] --> B["防抖与 3s 单向回声过滤"]
+    B -->|Off 稳定 1.5s| C["发送 Sleep 灯效<br/>(所有识别设备)"]
+    B -->|On/Dim 稳定 1.0s| D["恢复 iGC.Lite<br/>已保存配置"]
+    E["检测到 iGC.Lite 启动"] --> F["拉起 --deferred<br/>让位等待后重新接管"]
+```
+
+程序监听 Windows `GUID_CONSOLE_DISPLAY_STATE` 通知，使用单调时钟驱动防抖状态机：熄屏稳定 1.5s 后向所有识别到的设备发送睡眠灯效；亮屏稳定 1.0s 后恢复 iGC.Lite 保存的配置。写灯后的 3s 不应期与单向回声过滤用于避免驱动回传伪事件导致的闪烁循环。
 
 ### 从源码构建
 
-无需 IDE，使用 .NET Framework 4.x 自带的 `csc`：
+无需 IDE，使用 .NET Framework 4.x 自带的 `csc`。推荐直接运行一键构建脚本（自动定位 `csc.exe` 和 `iGC.Lite`、编译并运行 `selftest`）：
+
+```powershell
+# 编译并运行纯逻辑自测
+.\tools\build.ps1
+
+# 编译、自测并打包验证安装包 ZIP
+.\tools\build.ps1 -Package
+```
+
+也可直接调用 `csc` 手动构建：
 
 ```bat
-csc -nologo -platform:x64 -target:winexe -win32icon:assets/app.ico -out:bin\RgbAuto.exe ^
+csc -nologo -platform:x64 -target:winexe -win32icon:assets\app.ico -out:bin\RgbAuto.exe ^
   "-r:C:\Program Files\iGC.Lite\iGameAPI.Contracts.dll" "-r:C:\Program Files\iGC.Lite\iGC.Lite.Service.dll" ^
   "-r:C:\Program Files\iGC.Lite\iGameCenter.ConfigManager.dll" "-r:C:\Program Files\iGC.Lite\Castle.Core.dll" ^
   "-r:C:\Program Files\iGC.Lite\iGameCenter.Hardware.dll" "-r:C:\Program Files\iGC.Lite\iGameCenter.Contracts.dll" ^

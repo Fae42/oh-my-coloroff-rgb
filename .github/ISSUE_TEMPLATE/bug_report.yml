@@ -1,0 +1,57 @@
+name: Bug report / 问题反馈
+description: Report unexpected behavior, crashes, or lighting issues / 反馈异常行为、崩溃或灯光控制问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量补充以下信息，尤其是 `bin\rgbrun.log` 中相关的日志片段。
+        Thanks for reporting! Please include as much detail as possible, especially relevant lines from `bin\rgbrun.log`.
+
+  - type: input
+    id: app_version
+    attributes:
+      label: oh-my-coloroff-rgb 版本 / Version
+      placeholder: "e.g. v1.0.3 或 commit hash"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows 版本 / Windows version
+      placeholder: "e.g. Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: input
+    id: motherboard
+    attributes:
+      label: 主板型号 / Motherboard model
+      placeholder: "e.g. BATTLE-AX B760M-WHITE WIFI D5"
+    validations:
+      required: true
+
+  - type: input
+    id: igc_version
+    attributes:
+      label: iGC.Lite 版本与安装路径 / iGC.Lite version & path
+      placeholder: "e.g. 2.0.0.3 (C:\\Program Files\\iGC.Lite)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & steps to reproduce
+      description: 发生了什么？预期行为是什么？ / What happened and what did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志 / Relevant logs (bin\rgbrun.log)
+      description: 请粘贴出问题时间点前后的日志（可选）。 / Paste relevant lines from `bin\rgbrun.log` (optional).
+      render: text

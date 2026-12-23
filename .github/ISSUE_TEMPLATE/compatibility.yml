@@ -1,0 +1,51 @@
+name: Compatibility report / 主板兼容性反馈
+description: Share test results on your Colorful motherboard / 反馈你的七彩虹主板实测结果
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你在其他七彩虹主板上的测试结果，帮助完善兼容性列表！
+        Share your test results on other Colorful motherboards to help expand the compatibility list!
+
+  - type: input
+    id: motherboard
+    attributes:
+      label: 主板型号 / Motherboard model
+      placeholder: "e.g. CVN B760M FROZEN WIFI"
+    validations:
+      required: true
+
+  - type: input
+    id: igc_version
+    attributes:
+      label: iGC.Lite 版本 / iGC.Lite version
+      placeholder: "e.g. 2.0.0.3"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows 版本 / Windows version
+      placeholder: "e.g. Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: 测试结果 / Test result
+      options:
+        - 完全正常 / Works great
+        - 部分可用 / Partially works
+        - 无法使用 / Does not work
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明 / Notes
+      description: 熄屏关灯、亮屏恢复、iGC.Lite 自动让位、多设备灯控等表现，以及相关 `bin\rgbrun.log` 片段（如有）。

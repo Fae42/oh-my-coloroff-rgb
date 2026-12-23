@@ -2,6 +2,12 @@
   <img src="assets/banner.png" alt="oh-my-coloroff-rgb banner">
 </p>
 <p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Fae42/oh-my-coloroff-rgb?label=Release&color=29abe2" alt="Latest Release"></a>
+  <a href="../../releases"><img src="https://img.shields.io/github/downloads/Fae42/oh-my-coloroff-rgb/total?label=Downloads&color=2ecc71" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0078d4" alt="Windows 10/11 x64">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Fae42/oh-my-coloroff-rgb?color=f1c40f" alt="MIT License"></a>
+</p>
+<p align="center">
   English | <a href="README.md">简体中文</a>
 </p>
 
@@ -11,23 +17,42 @@ Leaving the PC running overnight for downloads is fine; the RGB fans lighting up
 
 ## Quick start (30 seconds)
 
-Requires Windows 10/11, a **Colorful motherboard**, and **[iGC.Lite](https://www.colorful.cn) installed**.
+Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https://www.colorful.cn) installed**.
 
 ### Installer (recommended)
 
 1. Download the [installer ZIP](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) and extract it to a folder you plan to keep.
 2. Double-click `install.cmd`. The app starts immediately and at boot; a yellow dot in the tray means it is running.
 
-**Portable**: download [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) and double-click it. No installation, autostart, or auto-relaunch.
+> [!TIP]
+> The scheduled tasks reference the extracted folder, so keep it where it is after installing. Because the binary is not commercially code-signed, if Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
 
-**Uninstall**: double-click `uninstall.cmd` in the installer folder, then delete the folder.
+### Installer vs. portable
+
+| Item | Installer (ZIP) | Portable (`RgbAuto.exe`) |
+| :--- | :--- | :--- |
+| Download | [`oh-my-coloroff-rgb-win-x64.zip`](../../releases/latest/download/oh-my-coloroff-rgb-win-x64.zip) | [`RgbAuto.exe`](../../releases/latest/download/RgbAuto.exe) |
+| Setup | Extract and double-click `install.cmd` | Double-click to run |
+| Start at logon | ✅ Logon task registered | ❌ No |
+| Crash relaunch | ✅ 5-min windowless watchdog | ❌ No |
+| Uninstall | Run `uninstall.cmd`, then delete folder | Exit from tray, then delete file |
 
 ## Features
 
-- **Follows your display**: lights go off when Windows turns the display off and return with your saved effect when it comes back on.
-- **Works with iGC.Lite**: keep setting effects in iGC.Lite; the app steps aside while you use it.
-- **Tray controls**: a yellow dot means lights on, gray means off. Right-click to restore the effect, turn lights off, or exit.
-- **Stays running**: starts at boot after installation and relaunches after an unexpected exit.
+- **Follows your display**: lights go off once Windows turns the display off and return with your saved effect when it comes back on.
+- **Works with iGC.Lite**: keep setting effects in iGC.Lite; the app steps aside while you use it and takes over again when you close it.
+- **Quiet and windowless**: no visible window and nothing in Alt+Tab; the watchdog runs via `wscript` without flashing a console or stealing focus.
+- **Stays running**: starts at boot after installation and relaunches after an unexpected exit; choosing **Exit** in the tray keeps it stopped.
+
+### Tray icon & menu
+
+| State / Item | Meaning |
+| :--- | :--- |
+| 🟡 Yellow dot | Lights are currently believed to be on |
+| ⚪ Gray dot | Lights are currently believed to be off |
+| 恢复灯效 (Restore) | Immediately restore the saved iGC.Lite effect until the next display change |
+| 立即关灯 (Lights off) | Immediately turn lights off until the next display change |
+| 退出 (Exit) | Stop this run and disable the watchdog (boot task remains); run `install.cmd` again to re-enable |
 
 ## Everyday use
 
@@ -35,35 +60,67 @@ Requires Windows 10/11, a **Colorful motherboard**, and **[iGC.Lite](https://www
 - **Turn lights on or off manually**: use the tray menu; your choice stays until the next display state change.
 - **Stop for now**: choose **Exit** in the tray. The app will not relaunch, but the boot task remains. Run `install.cmd` again to restore full functionality.
 
+## Supported systems & compatibility
+
+| Motherboard | iGC.Lite Version | Status |
+| :--- | :--- | :--- |
+| BATTLE-AX B760M-WHITE WIFI D5 | 2.0.0.3 | ✅ Verified |
+
+Tested on another Colorful motherboard? Please share your result using the [compatibility report template](../../issues/new?template=compatibility.yml).
+
+Other limitations:
+- Handles display sleep, not system sleep or hibernation.
+- Depends on iGC.Lite components, so a vendor update may require compatibility changes.
+
 ## FAQ
 
 ### Why is iGC.Lite required?
 
 These Colorful devices depend on vendor components that OpenRGB does not currently support. This app only calls the iGC.Lite components already on your PC; it does not modify or bundle them, so iGC.Lite must be installed first.
 
+### What if iGC.Lite is not installed in the default `C:\Program Files\iGC.Lite` path?
+
+The app automatically probes `C:\Program Files\iGC.Lite` and Windows uninstall registry entries for `iGC.Lite`. For a custom or portable location, set the `RGB_AUTO_LITE_DIR` environment variable to the directory containing `iGameAPI.Contracts.dll`.
+
 ### What is the difference between Exit and Uninstall?
 
-**Exit** in the tray only stops the current run; the boot task remains. `uninstall.cmd` stops the app and removes both the boot and auto-relaunch tasks, after which you can delete the folder.
+**Exit** in the tray only stops the current run and disables the watchdog; the boot task remains. `uninstall.cmd` stops the app and removes both the boot and auto-relaunch tasks, after which you can delete the folder.
 
-## Supported systems and limitations
+### How do I troubleshoot an issue?
 
-- Tested only on the **BATTLE-AX B760M-WHITE WIFI D5**; other Colorful models may behave differently.
-- Handles display sleep, not system sleep or hibernation.
-- Depends on iGC.Lite components, so a vendor update may require compatibility changes.
+Key events and errors are logged to `bin\rgbrun.log` (automatically rotated to `.1` at 1 MB). When filing a [bug report](../../issues/new?template=bug_report.yml), please attach relevant log lines around the issue.
 
 <details>
 <summary><strong>Technical details and building from source</strong></summary>
 
 ### How it works
 
-The app listens for Windows display power notifications. Once the display has been stably off, it sends the sleep effect to every lighting device found; when the display comes back on, it restores the configuration saved by iGC.Lite. Stability checks and post-write event filtering prevent unwanted effect switching.
+```mermaid
+flowchart LR
+    A["Display power event<br/>(Off / On / Dim)"] --> B["Debounce & 3s one-way echo guard"]
+    B -->|Off stable 1.5s| C["Send Sleep effect<br/>(all detected devices)"]
+    B -->|On/Dim stable 1.0s| D["Restore saved<br/>iGC.Lite config"]
+    E["iGC.Lite launch detected"] --> F["Spawn --deferred<br/>wait & resume"]
+```
+
+The app listens for Windows `GUID_CONSOLE_DISPLAY_STATE` notifications and drives a debounce state machine from a monotonic clock: once the display stays off for 1.5 s, it sends the sleep effect to every lighting device found; once it stays on for 1.0 s, it restores the saved iGC.Lite configuration. A 3 s refractory window and one-way echo guard prevent feedback loops caused by fake power events emitted after LED writes.
 
 ### Build from source
 
-No IDE is needed; use `csc` from .NET Framework 4.x:
+No IDE is needed; use `csc` from .NET Framework 4.x. The helper script automatically locates `csc.exe` and `iGC.Lite`, compiles both assemblies, and runs `selftest`:
+
+```powershell
+# Build and run pure-logic self tests
+.\tools\build.ps1
+
+# Build, test, and package + verify the installer ZIP
+.\tools\build.ps1 -Package
+```
+
+Or invoke `csc` directly:
 
 ```bat
-csc -nologo -platform:x64 -target:winexe -win32icon:assets/app.ico -out:bin\RgbAuto.exe ^
+csc -nologo -platform:x64 -target:winexe -win32icon:assets\app.ico -out:bin\RgbAuto.exe ^
   "-r:C:\Program Files\iGC.Lite\iGameAPI.Contracts.dll" "-r:C:\Program Files\iGC.Lite\iGC.Lite.Service.dll" ^
   "-r:C:\Program Files\iGC.Lite\iGameCenter.ConfigManager.dll" "-r:C:\Program Files\iGC.Lite\Castle.Core.dll" ^
   "-r:C:\Program Files\iGC.Lite\iGameCenter.Hardware.dll" "-r:C:\Program Files\iGC.Lite\iGameCenter.Contracts.dll" ^

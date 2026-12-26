@@ -15,6 +15,10 @@
 
 Leaving the PC running overnight for downloads is fine; the RGB fans lighting up your bedroom are not. This Windows tray app ties your Colorful motherboard's fan lighting to the display power state: screen off, lights off; screen on, your saved effect returns.
 
+<p align="center">
+  <img src="assets/demo.gif" alt="Screen off -> lights off, screen on -> lights back demo" width="760">
+</p>
+
 ## Quick start (30 seconds)
 
 Requires Windows 10/11 (x64), a **Colorful motherboard**, and **[iGC.Lite](https://www.colorful.cn) installed**.

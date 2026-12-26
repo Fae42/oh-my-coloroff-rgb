@@ -2,3 +2,6 @@
 bin/
 *.exe
 rgbrun.log
+
+# local promo video exports
+promo/

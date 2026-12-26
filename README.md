@@ -15,10 +15,6 @@
 
 晚上想开着电脑挂机跑东西，机箱 RGB 灯却亮得人睡不着。这个 Windows 托盘小程序把七彩虹主板的风扇灯效和显示器电源状态绑在一起：熄屏即灯灭，亮屏即恢复。
 
-<p align="center">
-  <img src="assets/demo.gif" alt="屏幕熄灭灯灭，屏幕点亮灯效恢复演示" width="760">
-</p>
-
 ## 快速开始（30 秒）
 
 需要 Windows 10/11（x64）、**七彩虹主板**和**已安装 [iGC.Lite](https://www.colorful.cn)**。

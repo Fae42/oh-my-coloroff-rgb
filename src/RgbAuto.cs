@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 // RGB Auto Off daemon (shipped core).
 // Compile daemon (from repo root):   csc -nologo -platform:x64 -target:winexe -win32icon:assets\app.ico -out:bin\RgbAuto.exe <refs below> src\RgbAuto.cs
 // Compile tests (from repo root):    csc -nologo -platform:x64 -target:winexe -out:bin\RgbAuto.Tests.exe -r:bin\RgbAuto.exe <refs below> src\RgbAuto.Tests.cs

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 // RGB Auto Off - diagnostic/test scaffolding (NOT part of the shipped daemon).
 // Compile (from repo root): csc -nologo -platform:x64 -target:winexe -out:bin\RgbAuto.Tests.exe -r:bin\RgbAuto.exe <same refs as RgbAuto.cs> src\RgbAuto.Tests.cs
 // Usage:

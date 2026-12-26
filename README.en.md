@@ -5,7 +5,7 @@
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/Fae42/oh-my-coloroff-rgb?label=Release&color=29abe2" alt="Latest Release"></a>
   <a href="../../releases"><img src="https://img.shields.io/github/downloads/Fae42/oh-my-coloroff-rgb/total?label=Downloads&color=2ecc71" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-0078d4" alt="Windows 10/11 x64">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Fae42/oh-my-coloroff-rgb?color=f1c40f" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.1-red.svg" alt="MITNC-1.1 License"></a>
 </p>
 <p align="center">
   English | <a href="README.md">简体中文</a>
@@ -129,4 +129,4 @@ The app calls the iGC.Lite components on the local PC without modifying or redis
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MITNC-1.1 (MIT + No Capture License, source-available) — see [LICENSE](LICENSE).

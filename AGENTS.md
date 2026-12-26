@@ -128,4 +128,4 @@ these — if the daemon stops finding devices after an update, diff the new
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MITNC-1.1 — see [LICENSE](LICENSE).
